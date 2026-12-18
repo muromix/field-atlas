@@ -880,18 +880,46 @@
       iconAnchor: [14, 14],
     });
 
+    const moveIcon = L.divIcon({
+      className: "fa-rect-move",
+      html: `<div class="fa-rect-move-btn" title="ドラッグで四角を移動">✥</div>`,
+      iconSize: [34, 34],
+      iconAnchor: [17, 17],
+    });
+
     const nw = L.marker(bounds.getNorthWest(), { draggable: true, icon: handleIcon, zIndexOffset: 900 }).addTo(state.map);
     const se = L.marker(bounds.getSouthEast(), { draggable: true, icon: handleIcon, zIndexOffset: 900 }).addTo(state.map);
+    const center = L.marker(bounds.getCenter(), { draggable: true, icon: moveIcon, zIndexOffset: 910 }).addTo(state.map);
+    let lastCenter = bounds.getCenter();
 
     const syncFromHandles = () => {
       if (!state.cacheRect) return;
+      const nb = L.latLngBounds(nw.getLatLng(), se.getLatLng());
+      state.cacheRect.setBounds(nb);
+      lastCenter = nb.getCenter();
+      center.setLatLng(lastCenter);
+      refreshCacheUI();
+    };
+
+    const syncFromCenter = () => {
+      if (!state.cacheRect) return;
+      const cur = center.getLatLng();
+      const dLat = cur.lat - lastCenter.lat;
+      const dLon = cur.lng - lastCenter.lng;
+      lastCenter = cur;
+
+      const nwLL = nw.getLatLng();
+      const seLL = se.getLatLng();
+      nw.setLatLng([nwLL.lat + dLat, nwLL.lng + dLon]);
+      se.setLatLng([seLL.lat + dLat, seLL.lng + dLon]);
       state.cacheRect.setBounds(L.latLngBounds(nw.getLatLng(), se.getLatLng()));
       refreshCacheUI();
     };
 
     nw.on("drag", syncFromHandles);
     se.on("drag", syncFromHandles);
-    state.cacheHandles = [nw, se];
+    center.on("drag", syncFromCenter);
+    state.cacheHandles = [nw, se, center];
   }
 
   async function refreshCacheUI() {

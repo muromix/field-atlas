@@ -689,6 +689,28 @@ html, body {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
 }
 
+.fa-rect-move {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fa-rect-move-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(15, 20, 25, 0.86);
+  border: 2px solid #38bdf8;
+  color: #eef3f8;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+
 /* Keep offline sheet compact so the map rectangle stays visible above / 四角が見えるよう少し低めに表示 */
 #offline-sheet {
   max-height: 44dvh;
