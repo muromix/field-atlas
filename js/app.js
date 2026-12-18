@@ -294,14 +294,22 @@
           const dy = t.clientY - zoomStartY;
           if (Math.abs(dy) > 8) zoomDragged = true;
           if (zoomDragged) {
-            // Pure GPU scale while sliding -> zero tile teardown / zero flicker
-            // スライド中は GPU スケールのみで表示し、タイル再描画のチカチカを完全に防止
             const rawZoom = Math.max(
               state.map.getMinZoom(),
-              Math.min(state.map.getMaxZoom(), zoomStartLevel + dy / 85)
+              Math.min(state.map.getMaxZoom(), zoomStartLevel + dy / 55)
             );
             lastAppliedZoom = rawZoom;
-            applySlideScale(Math.pow(2, rawZoom - zoomStartLevel));
+            const nextInt = Math.round(rawZoom);
+            if (nextInt !== state.map.getZoom()) {
+              // Crossed an integer zoom boundary -> load crisp tiles for the new level
+              // 整数ズームをまたいだ瞬間に新しい詳細タイルへ切り替え
+              applySlideScale(1);
+              state.map.setZoom(nextInt, { animate: false });
+              zoomStartLevel = nextInt;
+              zoomStartY = t.clientY;
+            } else {
+              applySlideScale(Math.pow(2, rawZoom - zoomStartLevel));
+            }
           }
           return;
         }
@@ -333,10 +341,10 @@
           applySlideScale(1);
           state.map.dragging.enable();
           if (zoomDragged) {
-            const finalZoom = Math.max(
-              state.map.getMinZoom(),
-              Math.min(state.map.getMaxZoom(), Math.round(lastAppliedZoom))
-            );
+            const diff = lastAppliedZoom - state.map.getZoom();
+            let finalZoom = state.map.getZoom();
+            if (diff > 0.25) finalZoom = Math.min(state.map.getMaxZoom(), finalZoom + 1);
+            else if (diff < -0.25) finalZoom = Math.max(state.map.getMinZoom(), finalZoom - 1);
             if (finalZoom !== state.map.getZoom()) {
               state.map.setZoom(finalZoom, { animate: false });
             }
