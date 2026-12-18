@@ -93,6 +93,17 @@ def test_pwa_e2e_and_logic(server_url, tmp_path):
         page.goto(server_url, wait_until="networkidle")
         page.wait_for_timeout(400)
 
+        # 0. On launch the current location is in the middle of the map
+        # 起動すると現在地が地図の真ん中に出る
+        start = page.evaluate(
+            """() => {
+                const m = window.__faMap;
+                const p0 = m.project([43.0620, 141.3550], m.getZoom());
+                return p0.distanceTo(m.project(m.getCenter(), m.getZoom()));
+            }"""
+        )
+        assert start < 2, start
+
         # 1. Verify zero local 404/JS errors & 5 bottom tabs
         assert errors == [], f"Unexpected JS/console errors: {errors}"
         assert bad_responses == [], f"Unexpected 4xx/5xx responses: {bad_responses}"
@@ -225,6 +236,8 @@ def test_pwa_e2e_and_logic(server_url, tmp_path):
 
         # 10. Slide zoom stays visually continuous across level switches
         # 段が切り替わっても見た目の大きさが途切れない（実際の段 × CSS の拡大率 ＝ 2^(dy/55)）
+        page.evaluate("window.__faMap.setZoom(12, { animate: false })")
+        page.wait_for_timeout(500)  # let the tiles load / 地図の読み込みを待つ
         continuity = page.evaluate(
             """() => {
                 const el = document.getElementById('map');
@@ -242,7 +255,6 @@ def test_pwa_e2e_and_logic(server_url, tmp_path):
                     const m = (el.style.transform || '').match(/scale\\(([\\d.]+)\\)/);
                     return m ? parseFloat(m[1]) : 1;
                 };
-                map.setZoom(12, { animate: false });
                 const z0 = map.getZoom();
                 fire('touchstart', cx, cy, true); fire('touchend', cx, cy, false);
                 fire('touchstart', cx, cy, true);
@@ -253,8 +265,15 @@ def test_pwa_e2e_and_logic(server_url, tmp_path):
                 const path = [];
                 for (let dy = 10; dy <= 140; dy += 10) path.push(dy);
                 for (let dy = 130; dy >= -140; dy -= 10) path.push(dy);
+                const keptOld = [];
                 for (const dy of path) {
+                    const zBefore = map.getZoom();
                     fire('touchmove', cx, cy + dy, true);
+                    // Right after a level switch the old tiles must still be on screen (merge, not blank)
+                    // 段を切り替えた直後も古い段の地図が残っている（消えて白くならない）
+                    if (map.getZoom() !== zBefore) {
+                        keptOld.push(el.querySelectorAll('.leaflet-tile-loaded').length);
+                    }
                     const visual = (map.getZoom() - z0) + Math.log2(scaleOf());
                     const want = dy / 55;
                     if (Math.abs(visual - want) > 0.01) errs.push([dy, visual, want]);
@@ -262,12 +281,13 @@ def test_pwa_e2e_and_logic(server_url, tmp_path):
                     if (map.getZoom() !== z0) switched = true;
                 }
                 fire('touchend', cx, cy - 140, false);
-                return { errs, shrunk, levelSwitched: switched };
+                return { errs, shrunk, levelSwitched: switched, keptOld };
             }"""
         )
         assert continuity["errs"] == [], continuity
         assert continuity["shrunk"] == [], continuity  # map never smaller than the screen
         assert continuity["levelSwitched"]
+        assert continuity["keptOld"] and min(continuity["keptOld"]) > 0, continuity
         page.wait_for_timeout(700)
         assert page.evaluate("Number.isInteger(window.__faMap.getZoom() * 4)")
         assert page.evaluate("document.getElementById('map').style.transform.indexOf('scale') === -1")

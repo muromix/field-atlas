@@ -138,7 +138,9 @@
         maxZoom: cfg.maxZoom,
         maxNativeZoom: cfg.maxNativeZoom,
         keepBuffer: 4,
-        updateWhenZooming: false,
+        // Load the new level's tiles as soon as the level changes during a live zoom
+        // 拡縮の途中でも段が変わったらすぐ新しい段の地図を読み込む
+        updateWhenZooming: true,
       });
     }
 
@@ -214,6 +216,7 @@
     // Break follow mode on manual drag without resizing mid-drag (prevents position jump)
     // 手動ドラッグ開始時は追従だけ止め、サイズ戻しはドラッグ終了時に行って位置飛びを防止
     state.map.on("dragstart", () => {
+      state.startupCenterUntil = 0; // user took over / 自分で動かしたら起動時の真ん中合わせをやめる
       if (state.navMode !== "free") {
         state.navMode = "free";
         $("btn-heading-mode").classList.remove("active");
@@ -252,6 +255,7 @@
     let twoFingerMoved = false;
     let twoFingerOrigin = [];
     let pinch = null;
+    let slideCenter = null;
     const mapEl = state.map.getContainer();
     const clampZoom = (z) => Math.max(state.map.getMinZoom(), Math.min(state.map.getMaxZoom(), z));
 
@@ -297,7 +301,9 @@
             ? map.unproject(map.project(map.getCenter(), z0).add(midOf(o.a, o.b).subtract(screenCenter)), z0)
             : null,
           target: z0,
+          center: map.getCenter(),
         };
+        liveZoomBegin();
       }
       const target = clampZoom(pinch.z0 + Math.log2(distOf(a, b) / pinch.d0));
       pinch.target = target;
@@ -305,23 +311,18 @@
       if (pinch.around) {
         // Center that keeps the anchor under the fingers at the target zoom
         // 目標の倍率で、押し始めに指の下にあった地点が今の指の下に来る中心
-        const c = map.unproject(map.project(pinch.anchor, target).subtract(mid.subtract(screenCenter)), target);
-        if (level !== map.getZoom()) {
-          map.setView(c, level, { animate: false });
-        } else {
-          const delta = map.project(c, level).subtract(map.project(map.getCenter(), level));
-          if (Math.abs(delta.x) + Math.abs(delta.y) > 0.5) map.panBy(delta, { animate: false });
-        }
+        pinch.center = map.unproject(map.project(pinch.anchor, target).subtract(mid.subtract(screenCenter)), target);
+        liveZoomMove(pinch.center, level);
       } else if (level !== map.getZoom()) {
-        map.setZoom(level, { animate: false });
+        liveZoomMove(pinch.center, level);
       }
       applySlideScale(Math.pow(2, target - map.getZoom()));
     };
     const pinchEnd = () => {
       const handoff = clampZoom(Math.round(pinch.target * 4) / 4);
+      const center = pinch.center;
       pinch = null;
-      if (handoff !== state.map.getZoom()) state.map.setZoom(handoff, { animate: false });
-      applySlideScale(1);
+      liveZoomEnd(center, handoff);
     };
 
     // iOS can cancel a touch (screenshot, system gesture): never leave the map scaled
@@ -332,8 +333,7 @@
         if (pinch) pinchEnd();
         if (oneFingerZoom) {
           oneFingerZoom = false;
-          const handoff = clampZoom(Math.round(lastAppliedZoom * 4) / 4);
-          if (handoff !== state.map.getZoom()) state.map.setZoom(handoff, { animate: false });
+          liveZoomEnd(slideCenter, clampZoom(Math.round(lastAppliedZoom * 4) / 4));
           state.map.dragging.enable();
         }
         twoFingerStart = 0;
@@ -359,9 +359,7 @@
           state.map.dragging.disable();
           if (oneFingerZoom) {
             oneFingerZoom = false;
-            const handoff = clampZoom(Math.round(lastAppliedZoom * 4) / 4);
-            if (handoff !== state.map.getZoom()) state.map.setZoom(handoff, { animate: false });
-            applySlideScale(1);
+            liveZoomEnd(slideCenter, clampZoom(Math.round(lastAppliedZoom * 4) / 4));
           }
           return;
         }
@@ -382,6 +380,7 @@
           zoomStartY = t.clientY;
           zoomStartLevel = state.map.getZoom();
           lastAppliedZoom = zoomStartLevel;
+          slideCenter = state.map.getCenter();
           state.map.dragging.disable();
         } else {
           tapStartX = t.clientX;
@@ -425,7 +424,8 @@
             // smaller than the screen (no blank edges); new tiles fade in over the old ones
             // タイルの段は target の切り捨て → 拡大率は常に 1 以上で、地図が画面より小さくならない
             const level = clampZoom(Math.floor(target + 1e-6));
-            if (level !== state.map.getZoom()) state.map.setZoom(level, { animate: false });
+            liveZoomBegin();
+            if (level !== state.map.getZoom()) liveZoomMove(slideCenter, level);
             applySlideScale(Math.pow(2, target - state.map.getZoom()));
           }
           return;
@@ -478,9 +478,7 @@
           if (zoomDragged) {
             // Stay where the finger stopped (nearest 0.25 step, almost no visible change)
             // 指を止めた大きさのまま（0.25 刻みに丸めるだけ）
-            const handoff = clampZoom(Math.round(lastAppliedZoom * 4) / 4);
-            if (handoff !== state.map.getZoom()) state.map.setZoom(handoff, { animate: false });
-            applySlideScale(1);
+            liveZoomEnd(slideCenter, clampZoom(Math.round(lastAppliedZoom * 4) / 4));
           } else {
             applySlideScale(1);
             const t = e.changedTouches[0];
@@ -571,7 +569,21 @@
         updateGpsMarker();
         updateTrackHud();
 
-        if (state.navMode === "follow" || state.navMode === "heading_up") {
+        // Start-up: put the current location in the middle (keep the last zoom). iOS often gives a
+        // coarse fix first, so keep re-centering on better fixes for a few seconds unless the user
+        // has moved the map. 起動時：現在地を真ん中に出す（倍率は前回のまま）。最初は粗い位置が
+        // 来やすいので、数秒間はより正確な位置で置き直す（自分で動かしたらやめる）
+        if (state.navMode === "free" && state.startupCenterUntil && Date.now() < state.startupCenterUntil) {
+          if (state.startupBestAcc == null || accuracy < state.startupBestAcc * 0.8) {
+            state.startupBestAcc = accuracy;
+            state.map.setView([latitude, longitude], state.map.getZoom(), { animate: false });
+          }
+          return;
+        }
+
+        if (liveZooming) {
+          // don't fight a zoom gesture in progress / 拡縮の操作中は地図を動かさない
+        } else if (state.navMode === "follow" || state.navMode === "heading_up") {
           state.map.setView([latitude, longitude], state.map.getZoom(), { animate: true });
         } else if (centerNow) {
           centerNow = false;
@@ -761,12 +773,45 @@
     $("map").style.transform = buildMapTransform();
   }
 
+  // Live zoom, the way Leaflet's own pinch moves the map (map._move with pinch:true).
+  // setZoom/setView without animation fire "viewprereset", which makes the tile layer throw away
+  // every tile, so each level switch flashed. _move keeps the old level's tiles in place at the same
+  // position and size, and the new level's tiles fade in on top of them (like 地理院地図).
+  // 拡縮の途中の動かし方は Leaflet 自身のピンチと同じ（pinch:true の _move）。アニメなしの
+  // setZoom/setView は全タイルを捨てる処理（viewprereset）が走り、段の切り替えのたびに地図が消えていた。
+  // _move なら古い段の地図を同じ位置・大きさのまま残し、新しい段の地図をその上に重ねて混ぜる。
+  let liveZooming = false;
+  function liveZoomBegin() {
+    if (liveZooming) return;
+    liveZooming = true;
+    state.map._stop();
+    state.map._moveStart(true, false);
+  }
+  function liveZoomMove(center, zoom) {
+    state.map._move(center, zoom, { pinch: true, round: false });
+  }
+  function liveZoomEnd(center, zoom) {
+    if (!liveZooming) {
+      applySlideScale(1);
+      return;
+    }
+    liveZooming = false;
+    // Final move without the pinch flag lets the tile layer tidy up (old tiles stay until new ones load)
+    // 最後は pinch なしで動かし、タイルの後片付けをさせる（新しい地図が届くまで古い地図は残る）
+    state.map._move(center, zoom, { round: false });
+    applySlideScale(1);
+    state.map._moveEnd(true);
+  }
+
   let zoomGlideRaf = 0;
+  let zoomGlide = null;
   function cancelZoomGlide() {
     if (!zoomGlideRaf) return;
     cancelAnimationFrame(zoomGlideRaf);
     zoomGlideRaf = 0;
-    applySlideScale(1);
+    const visual = state.map.getZoom() + Math.log2(state.slideScale);
+    liveZoomEnd(zoomGlide.center, Math.round(visual * 4) / 4);
+    zoomGlide = null;
   }
 
   // Zoom out one level without ever showing the map smaller than the screen:
@@ -780,7 +825,10 @@
     const from = map.getZoom();
     const to = Math.max(map.getMinZoom(), Math.ceil(from - 1 - 1e-6));
     if (to >= from) return;
-    map.setZoom(to, { animate: false });
+    const center = map.getCenter();
+    zoomGlide = { center };
+    liveZoomBegin();
+    liveZoomMove(center, to);
     const startScale = Math.pow(2, from - to);
     const t0 = performance.now();
     const DURATION = 300;
@@ -788,7 +836,13 @@
       const k = Math.min(1, (now - t0) / DURATION);
       const ease = 1 - Math.pow(1 - k, 3);
       applySlideScale(Math.pow(startScale, 1 - ease));
-      zoomGlideRaf = k < 1 ? requestAnimationFrame(step) : 0;
+      if (k < 1) {
+        zoomGlideRaf = requestAnimationFrame(step);
+      } else {
+        zoomGlideRaf = 0;
+        zoomGlide = null;
+        liveZoomEnd(center, to);
+      }
     };
     applySlideScale(startScale);
     zoomGlideRaf = requestAnimationFrame(step);
@@ -1763,15 +1817,25 @@
     renderTracksOnMap();
     renderTracksList();
 
-    // Auto-start GPS watch only if already granted / 許可済みなら自動で現在地監視を開始
+    // Start the GPS watch on launch and center on the current location (asks for permission if not
+    // yet decided; skipped only when denied). 起動時に現在地の監視を始めて真ん中に出す
+    // （未決定なら許可を尋ねる。拒否されているときだけ始めない）
     if (navigator.permissions && navigator.permissions.query) {
       navigator.permissions
         .query({ name: "geolocation" })
         .then((res) => {
-          if (res.state === "granted") startGpsWatch(false);
+          if (res.state !== "denied") startStartupCentering();
         })
-        .catch(() => {});
+        .catch(() => startStartupCentering());
+    } else {
+      startStartupCentering();
     }
+  }
+
+  function startStartupCentering() {
+    state.startupCenterUntil = Date.now() + 12000;
+    state.startupBestAcc = null;
+    startGpsWatch(false);
   }
 
   init();
