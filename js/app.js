@@ -145,6 +145,7 @@
       zoom: 10,
       layers: [state.baseLayers.std],
       zoomControl: false,
+      doubleClickZoom: !L.Browser.touch,
       attributionControl: false, // Permanent attribution is rendered in .fa-gsi-bar
     });
 
@@ -188,11 +189,13 @@
       }
     });
 
-    // Reliable single-finger double-tap zoom on iOS Safari / iPhone Safari 向けダブルタップ拡大
+    // Reliable single-finger double-tap zoom-in & triple-tap zoom-out on iOS Safari
+    // iPhone Safari 向け：ダブルタップで拡大・トリプルタップで縮小
+    let tapCount = 0;
     let lastTapTime = 0;
     let lastTapX = 0;
     let lastTapY = 0;
-    let lastZoomAt = 0;
+    let tapTimer = null;
     const mapEl = state.map.getContainer();
     mapEl.addEventListener(
       "touchend",
@@ -206,19 +209,44 @@
         const dx = t.clientX - lastTapX;
         const dy = t.clientY - lastTapY;
 
-        if (now - lastTapTime < 320 && dx * dx + dy * dy < 36 * 36 && now - lastZoomAt > 350) {
-          e.preventDefault();
-          lastTapTime = 0;
-          lastZoomAt = now;
-          const rect = mapEl.getBoundingClientRect();
-          const pt = L.point(t.clientX - rect.left, t.clientY - rect.top);
-          const latlng = state.map.containerPointToLatLng(pt);
-          const nextZoom = Math.min(state.map.getMaxZoom(), state.map.getZoom() + 1);
-          state.map.setZoomAround(latlng, nextZoom, { animate: true });
+        if (now - lastTapTime < 300 && dx * dx + dy * dy < 40 * 40) {
+          tapCount += 1;
         } else {
-          lastTapTime = now;
-          lastTapX = t.clientX;
-          lastTapY = t.clientY;
+          tapCount = 1;
+        }
+        lastTapTime = now;
+        lastTapX = t.clientX;
+        lastTapY = t.clientY;
+
+        if (tapTimer) {
+          clearTimeout(tapTimer);
+          tapTimer = null;
+        }
+
+        const zoomAt = (clientX, clientY, delta) => {
+          const rect = mapEl.getBoundingClientRect();
+          const pt = L.point(clientX - rect.left, clientY - rect.top);
+          const latlng = state.map.containerPointToLatLng(pt);
+          const nextZoom = Math.max(
+            state.map.getMinZoom(),
+            Math.min(state.map.getMaxZoom(), state.map.getZoom() + delta)
+          );
+          state.map.setZoomAround(latlng, nextZoom, { animate: true });
+        };
+
+        if (tapCount === 2) {
+          e.preventDefault();
+          const cx = t.clientX;
+          const cy = t.clientY;
+          tapTimer = setTimeout(() => {
+            tapTimer = null;
+            tapCount = 0;
+            zoomAt(cx, cy, +1);
+          }, 230);
+        } else if (tapCount >= 3) {
+          e.preventDefault();
+          tapCount = 0;
+          zoomAt(t.clientX, t.clientY, -1);
         }
       },
       { passive: false }
