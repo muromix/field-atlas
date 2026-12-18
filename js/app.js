@@ -1249,6 +1249,13 @@
       $("credit-sheet").classList.remove("hidden");
     });
 
+    $("btn-flip-fab").addEventListener("click", () => {
+      const group = $("fab-group");
+      const isRight = group.classList.toggle("right");
+      const side = isRight ? "right" : "left";
+      window.FieldAtlasDB.setSetting("fabSide", side).catch(() => {});
+      showToast(isRight ? "ボタンを右側に配置しました" : "ボタンを左側に配置しました", 1800);
+    });
     $("btn-zoom-in").addEventListener("click", () => state.map.zoomIn());
     $("btn-zoom-out").addEventListener("click", () => state.map.zoomOut());
     $("btn-gps").addEventListener("click", () => {
@@ -1445,12 +1452,13 @@
     initMap();
     bindEvents();
 
-    const [pins, tracks, lastView, threshold, showOverlay] = await Promise.all([
+    const [pins, tracks, lastView, threshold, showOverlay, fabSide] = await Promise.all([
       window.FieldAtlasDB.listPins(),
       window.FieldAtlasDB.listTracks(),
       window.FieldAtlasDB.getSetting("lastView", null),
       window.FieldAtlasDB.getSetting("alertThresholdM", 30),
       window.FieldAtlasDB.getSetting("showCompassOverlay", false),
+      window.FieldAtlasDB.getSetting("fabSide", "left"),
     ]);
 
     state.pins = pins;
@@ -1458,6 +1466,7 @@
     state.alertThresholdM = threshold;
     state.showCompassOverlay = !!showOverlay;
     $("alert-threshold-input").value = String(threshold);
+    $("fab-group").classList.toggle("right", fabSide === "right");
     updateCompassOverlay();
 
     if (lastView && Number.isFinite(lastView.lat) && Number.isFinite(lastView.lon)) {
