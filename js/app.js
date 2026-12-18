@@ -189,17 +189,62 @@
       }
     });
 
-    // Reliable single-finger double-tap zoom-in & triple-tap zoom-out on iOS Safari
-    // iPhone Safari 向け：ダブルタップで拡大・トリプルタップで縮小
+    // Fast touch zoom on iOS Safari:
+    // - Double-tap (1 finger): zoom in (+1) with minimal 140ms wait
+    // - Triple-tap (1 finger) OR single 2-finger tap: zoom out (-1)
+    // iPhone Safari 向け高速ズーム：ダブルタップ拡大（待ち短縮）・トリプルタップ／2本指タップで即縮小
     let tapCount = 0;
     let lastTapTime = 0;
     let lastTapX = 0;
     let lastTapY = 0;
     let tapTimer = null;
+    let twoFingerStart = 0;
+    let twoFingerMoved = false;
     const mapEl = state.map.getContainer();
+
+    const zoomAt = (clientX, clientY, delta) => {
+      const rect = mapEl.getBoundingClientRect();
+      const pt = L.point(clientX - rect.left, clientY - rect.top);
+      const latlng = state.map.containerPointToLatLng(pt);
+      const nextZoom = Math.max(
+        state.map.getMinZoom(),
+        Math.min(state.map.getMaxZoom(), state.map.getZoom() + delta)
+      );
+      state.map.setZoomAround(latlng, nextZoom, { animate: true });
+    };
+
+    mapEl.addEventListener(
+      "touchstart",
+      (e) => {
+        if (e.touches.length === 2) {
+          twoFingerStart = Date.now();
+          twoFingerMoved = false;
+        } else {
+          twoFingerStart = 0;
+        }
+      },
+      { passive: true }
+    );
+
+    mapEl.addEventListener(
+      "touchmove",
+      () => {
+        if (twoFingerStart) twoFingerMoved = true;
+      },
+      { passive: true }
+    );
+
     mapEl.addEventListener(
       "touchend",
       (e) => {
+        // Instant 0ms zoom-out on clean 2-finger tap / 2本指タップは待ち時間なしで即縮小
+        if (twoFingerStart && !twoFingerMoved && e.touches.length === 0 && Date.now() - twoFingerStart < 260) {
+          twoFingerStart = 0;
+          const t = e.changedTouches[0];
+          zoomAt(t.clientX, t.clientY, -1);
+          return;
+        }
+
         if (e.touches.length > 0 || e.changedTouches.length !== 1) return;
         // Ignore taps on markers, handles, or map controls / ピンやコントロール上のタップは除外
         if (e.target.closest(".leaflet-marker-icon, .leaflet-control, button, a")) return;
@@ -209,7 +254,7 @@
         const dx = t.clientX - lastTapX;
         const dy = t.clientY - lastTapY;
 
-        if (now - lastTapTime < 300 && dx * dx + dy * dy < 40 * 40) {
+        if (now - lastTapTime < 260 && dx * dx + dy * dy < 44 * 44) {
           tapCount += 1;
         } else {
           tapCount = 1;
@@ -223,17 +268,6 @@
           tapTimer = null;
         }
 
-        const zoomAt = (clientX, clientY, delta) => {
-          const rect = mapEl.getBoundingClientRect();
-          const pt = L.point(clientX - rect.left, clientY - rect.top);
-          const latlng = state.map.containerPointToLatLng(pt);
-          const nextZoom = Math.max(
-            state.map.getMinZoom(),
-            Math.min(state.map.getMaxZoom(), state.map.getZoom() + delta)
-          );
-          state.map.setZoomAround(latlng, nextZoom, { animate: true });
-        };
-
         if (tapCount === 2) {
           e.preventDefault();
           const cx = t.clientX;
@@ -242,7 +276,7 @@
             tapTimer = null;
             tapCount = 0;
             zoomAt(cx, cy, +1);
-          }, 230);
+          }, 140);
         } else if (tapCount >= 3) {
           e.preventDefault();
           tapCount = 0;
