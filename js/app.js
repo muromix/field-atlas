@@ -187,6 +187,42 @@
         setNavMode("free");
       }
     });
+
+    // Reliable single-finger double-tap zoom on iOS Safari / iPhone Safari 向けダブルタップ拡大
+    let lastTapTime = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
+    let lastZoomAt = 0;
+    const mapEl = state.map.getContainer();
+    mapEl.addEventListener(
+      "touchend",
+      (e) => {
+        if (e.touches.length > 0 || e.changedTouches.length !== 1) return;
+        // Ignore taps on markers, handles, or map controls / ピンやコントロール上のタップは除外
+        if (e.target.closest(".leaflet-marker-icon, .leaflet-control, button, a")) return;
+
+        const t = e.changedTouches[0];
+        const now = Date.now();
+        const dx = t.clientX - lastTapX;
+        const dy = t.clientY - lastTapY;
+
+        if (now - lastTapTime < 320 && dx * dx + dy * dy < 36 * 36 && now - lastZoomAt > 350) {
+          e.preventDefault();
+          lastTapTime = 0;
+          lastZoomAt = now;
+          const rect = mapEl.getBoundingClientRect();
+          const pt = L.point(t.clientX - rect.left, t.clientY - rect.top);
+          const latlng = state.map.containerPointToLatLng(pt);
+          const nextZoom = Math.min(state.map.getMaxZoom(), state.map.getZoom() + 1);
+          state.map.setZoomAround(latlng, nextZoom, { animate: true });
+        } else {
+          lastTapTime = now;
+          lastTapX = t.clientX;
+          lastTapY = t.clientY;
+        }
+      },
+      { passive: false }
+    );
   }
 
   // ------------------------------------------------------------------
