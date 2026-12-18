@@ -93,15 +93,22 @@
 
   function registerSW() {
     if (!("serviceWorker" in navigator)) return;
+    let refreshing = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (refreshing) return;
+      refreshing = true;
+      window.location.reload();
+    });
     navigator.serviceWorker
       .register("./sw.js")
       .then((reg) => {
+        reg.update().catch(() => {});
         reg.addEventListener("updatefound", () => {
           const nw = reg.installing;
           if (!nw) return;
           nw.addEventListener("statechange", () => {
             if (nw.state === "installed" && navigator.serviceWorker.controller) {
-              showToast("新しい版があります（再読込で反映）", 4000);
+              showToast("新しい版を反映しています…", 2000);
             }
           });
         });

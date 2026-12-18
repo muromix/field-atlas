@@ -2,7 +2,7 @@
  * フィールドアトラス用 Service Worker（アプリ本体＋事前キャッシュ済み地理院タイルのオフライン配信）
  */
 
-const SHELL_CACHE = "field-atlas-shell-v2";
+const SHELL_CACHE = "field-atlas-shell-v3";
 const TILE_CACHE = "field-atlas-gsi-tiles-v1";
 
 const SHELL_ASSETS = [
@@ -65,19 +65,27 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Same-origin app shell: cache-first with network fallback
-  // 同一オリジンのアプリ本体：キャッシュ優先で圏外起動を保証
+  // Same-origin app shell: network-first when online, cache fallback when offline
+  // 同一オリジンのアプリ本体：オンライン時は最新版を取得し、圏外時はキャッシュから返却
   if (url.origin === self.location.origin) {
     event.respondWith(
-      caches.match(req, { ignoreSearch: true }).then((cached) => {
-        if (cached) return cached;
-        return fetch(req).catch(() => {
-          if (req.mode === "navigate") {
-            return caches.match("./index.html");
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(SHELL_CACHE).then((cache) => cache.put(req, copy));
           }
-          return new Response("", { status: 503, statusText: "Offline" });
-        });
-      })
+          return res;
+        })
+        .catch(() =>
+          caches.match(req, { ignoreSearch: true }).then((cached) => {
+            if (cached) return cached;
+            if (req.mode === "navigate") {
+              return caches.match("./index.html");
+            }
+            return new Response("", { status: 503, statusText: "Offline" });
+          })
+        )
     );
   }
 });
