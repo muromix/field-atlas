@@ -470,6 +470,7 @@
 
   async function enableCompass() {
     if (state.compassEnabled) {
+      if (!state.showCompassOverlay) setCompassOverlayVisible(true);
       showToast("方角センサーは有効です");
       return true;
     }
@@ -492,8 +493,8 @@
       state.compassEnabled = true;
       $("btn-compass").classList.add("active");
       $("btn-compass").textContent = "🧭 ON";
-      showToast("方角センサーを有効にしました");
-      updateCompassOverlay();
+      setCompassOverlayVisible(true);
+      showToast("方角センサーとコンパス盤をオンにしました");
       return true;
     } catch {
       showToast("この端末では方角センサーを利用できません");
