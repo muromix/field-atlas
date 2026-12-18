@@ -86,7 +86,6 @@
 
     <!-- Floating Action Buttons (Left/Right Flip) / 操作ボタン（左右切替対応） -->
     <div class="fa-fab-group" id="fab-group">
-      <button type="button" class="fa-fab fa-fab-flip" id="btn-flip-fab" title="操作ボタンを左右反転">⇄</button>
       <button type="button" class="fa-fab fa-fab-zoom" id="btn-zoom-in" title="拡大">＋</button>
       <button type="button" class="fa-fab fa-fab-zoom" id="btn-zoom-out" title="縮小">－</button>
       <button type="button" class="fa-fab" id="btn-add-pin-here" title="現在地（または中心）にピンを追加">📍</button>
@@ -283,12 +282,31 @@
       </div>
     </section>
 
+    <!-- Bottom Sheet: Settings / 設定シート -->
+    <section class="fa-sheet hidden" id="settings-sheet">
+      <div class="fa-sheet-handle"></div>
+      <div class="fa-sheet-head">
+        <div class="fa-sheet-title">⚙️ 設定</div>
+        <button type="button" class="fa-close-btn" id="btn-close-settings-sheet">&times;</button>
+      </div>
+      <div class="fa-sheet-body">
+        <div class="fa-setting-row">
+          <span>操作ボタンの位置（片手操作）</span>
+          <button type="button" class="fa-btn fa-btn-sub" id="btn-flip-fab">👈 左側（⇄ 反転）</button>
+        </div>
+        <div class="fa-hint">
+          左手にカメラ・右手でスマホを持つ場合や、左手で片手操作したい場合に合わせて、ズーム・ピン・現在地ボタンの左右を切り替えられます。
+        </div>
+      </div>
+    </section>
+
     <!-- Bottom Tab Bar / 下部タブバー -->
     <nav class="fa-tabbar">
       <button type="button" class="fa-tab active" data-tab="map">🗺️<span>地図</span></button>
       <button type="button" class="fa-tab" data-tab="pins">📍<span>ピン</span></button>
       <button type="button" class="fa-tab" data-tab="tracks">🥾<span>軌跡</span></button>
       <button type="button" class="fa-tab" data-tab="offline">📥<span>圏外</span></button>
+      <button type="button" class="fa-tab" data-tab="settings">⚙️<span>設定</span></button>
     </nav>
   </div>
 

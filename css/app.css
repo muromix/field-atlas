@@ -361,18 +361,8 @@ input, textarea {
   right: 12px;
 }
 
-.fa-fab-group.right .fa-fab-zoom,
-.fa-fab-group.right .fa-fab-flip {
+.fa-fab-group.right .fa-fab-zoom {
   align-self: flex-end;
-}
-
-.fa-fab-flip {
-  width: 40px;
-  height: 30px;
-  border-radius: 999px;
-  font-size: 14px;
-  align-self: flex-start;
-  opacity: 0.88;
 }
 
 .fa-fab {
@@ -723,7 +713,7 @@ input, textarea {
   background: var(--panel);
   border-top: 1px solid var(--border);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
 }
 
 .fa-tab {

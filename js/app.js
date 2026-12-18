@@ -1249,10 +1249,19 @@
       $("credit-sheet").classList.remove("hidden");
     });
 
+  function applyFabSide(side) {
+    const isRight = side === "right";
+    $("fab-group").classList.toggle("right", isRight);
+    const btn = $("btn-flip-fab");
+    if (btn) {
+      btn.textContent = isRight ? "👉 右側（⇄ 反転）" : "👈 左側（⇄ 反転）";
+    }
+  }
+
     $("btn-flip-fab").addEventListener("click", () => {
-      const group = $("fab-group");
-      const isRight = group.classList.toggle("right");
+      const isRight = !$("fab-group").classList.contains("right");
       const side = isRight ? "right" : "left";
+      applyFabSide(side);
       window.FieldAtlasDB.setSetting("fabSide", side).catch(() => {});
       showToast(isRight ? "ボタンを右側に配置しました" : "ボタンを左側に配置しました", 1800);
     });
@@ -1290,6 +1299,9 @@
           showCacheRect(true);
           refreshCacheUI();
         }
+        if (name === "settings") {
+          $("settings-sheet").classList.remove("hidden");
+        }
       });
     });
 
@@ -1304,6 +1316,10 @@
       setActiveTab("map");
     });
     $("btn-close-offline-sheet").addEventListener("click", () => {
+      closeAllSheets();
+      setActiveTab("map");
+    });
+    $("btn-close-settings-sheet").addEventListener("click", () => {
       closeAllSheets();
       setActiveTab("map");
     });
@@ -1466,7 +1482,7 @@
     state.alertThresholdM = threshold;
     state.showCompassOverlay = !!showOverlay;
     $("alert-threshold-input").value = String(threshold);
-    $("fab-group").classList.toggle("right", fabSide === "right");
+    applyFabSide(fabSide);
     updateCompassOverlay();
 
     if (lastView && Number.isFinite(lastView.lat) && Number.isFinite(lastView.lon)) {
