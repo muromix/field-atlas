@@ -24,8 +24,9 @@
         <span class="fa-pill" id="net-pill">ONLINE</span>
       </div>
       <div class="fa-top-actions">
-        <button type="button" class="fa-chip-btn" id="btn-compass" title="方角センサーを有効化">🧭 方角をオン</button>
-        <button type="button" class="fa-chip-btn" id="btn-credit" title="地理院タイルの出典">ℹ️ 出典</button>
+        <button type="button" class="fa-chip-btn" id="btn-compass" title="方角センサーを有効化">🧭 方角</button>
+        <button type="button" class="fa-chip-btn" id="btn-compass-overlay" title="地図上のコンパス表示を切替">◎ 盤</button>
+        <button type="button" class="fa-chip-btn" id="btn-credit" title="地理院タイルの出典">ℹ️</button>
       </div>
     </header>
 
@@ -58,6 +59,41 @@
     <!-- Map Container (rotates cleanly in Heading-Up mode) / 地図コンテナ -->
     <div class="fa-map-viewport">
       <div id="map"></div>
+      <!-- Toggleable Translucent Compass Overlay / 地図にかぶせる透過コンパス -->
+      <div class="fa-compass-overlay hidden" id="compass-overlay" aria-hidden="true">
+        <svg class="fa-compass-svg" viewBox="0 0 240 240">
+          <!-- Fixed top lubber marker (facing direction) / 上部基準三角 -->
+          <polygon points="120,6 126,18 114,18" fill="#38bdf8" />
+          <!-- Rotating compass dial / 回転する方位盤 -->
+          <g id="compass-dial" transform="rotate(0 120 120)">
+            <circle cx="120" cy="120" r="96" fill="rgba(15,20,25,0.16)" stroke="rgba(238,243,248,0.55)" stroke-width="1.5" />
+            <circle cx="120" cy="120" r="72" fill="none" stroke="rgba(238,243,248,0.22)" stroke-width="1" stroke-dasharray="3 5" />
+            <!-- Cardinal ticks -->
+            <line x1="120" y1="24" x2="120" y2="38" stroke="#ef4444" stroke-width="3" stroke-linecap="round" />
+            <line x1="216" y1="120" x2="204" y2="120" stroke="rgba(238,243,248,0.8)" stroke-width="2" stroke-linecap="round" />
+            <line x1="120" y1="216" x2="120" y2="204" stroke="rgba(238,243,248,0.8)" stroke-width="2" stroke-linecap="round" />
+            <line x1="24" y1="120" x2="36" y2="120" stroke="rgba(238,243,248,0.8)" stroke-width="2" stroke-linecap="round" />
+            <!-- Intercardinal ticks (45 deg) -->
+            <line x1="188" y1="52" x2="180" y2="60" stroke="rgba(238,243,248,0.5)" stroke-width="1.5" />
+            <line x1="188" y1="188" x2="180" y2="180" stroke="rgba(238,243,248,0.5)" stroke-width="1.5" />
+            <line x1="52" y1="188" x2="60" y2="180" stroke="rgba(238,243,248,0.5)" stroke-width="1.5" />
+            <line x1="52" y1="52" x2="60" y2="60" stroke="rgba(238,243,248,0.5)" stroke-width="1.5" />
+            <!-- Cardinal labels -->
+            <text x="120" y="54" text-anchor="middle" fill="#ef4444" font-size="16" font-weight="800">N</text>
+            <text x="192" y="125" text-anchor="middle" fill="#eef3f8" font-size="13" font-weight="700">E</text>
+            <text x="120" y="196" text-anchor="middle" fill="#eef3f8" font-size="13" font-weight="700">S</text>
+            <text x="48" y="125" text-anchor="middle" fill="#eef3f8" font-size="13" font-weight="700">W</text>
+          </g>
+          <!-- Heading needle (rotates in North-Up mode; points straight up in Heading-Up mode) -->
+          <g id="compass-needle" transform="rotate(0 120 120)">
+            <polygon points="120,56 125,112 120,106 115,112" fill="#38bdf8" opacity="0.9" />
+          </g>
+          <!-- Subtle center crosshair -->
+          <line x1="112" y1="120" x2="128" y2="120" stroke="rgba(238,243,248,0.5)" stroke-width="1.2" />
+          <line x1="120" y1="112" x2="120" y2="128" stroke="rgba(238,243,248,0.5)" stroke-width="1.2" />
+        </svg>
+        <div class="fa-compass-readout" id="compass-readout">—</div>
+      </div>
     </div>
 
     <!-- Permanent GSI Attribution / 常時表示の地理院出典 -->

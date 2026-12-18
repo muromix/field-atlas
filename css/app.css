@@ -56,8 +56,8 @@ html, body {
 #map {
   width: 100%;
   height: 100%;
-  transition: transform 0.18s linear;
   transform-origin: center center;
+  will-change: transform;
 }
 
 .fa-map-viewport.heading-up #map {
@@ -69,6 +69,42 @@ html, body {
   top: 50%;
   margin-left: -71vmax;
   margin-top: -71vmax;
+}
+
+/* Translucent Compass Overlay over Map / 地図にかぶせる透過コンパス */
+.fa-compass-overlay {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(68vw, 250px);
+  height: min(68vw, 250px);
+  z-index: 450;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.fa-compass-svg {
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.75));
+}
+
+.fa-compass-readout {
+  position: absolute;
+  bottom: -22px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(15, 20, 25, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #eef3f8;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* Top Bar / 上部バー */

@@ -28,6 +28,8 @@
     gpsCircle: null,
     compassEnabled: false,
     headingDeg: null,
+    smoothHeadingDeg: null,
+    showCompassOverlay: false,
     navMode: "free", // "free" | "follow" | "heading_up"
 
     // Pins / ピン
@@ -273,62 +275,140 @@
     if (typeof e.webkitCompassHeading === "number" && !Number.isNaN(e.webkitCompassHeading)) {
       heading = e.webkitCompassHeading;
     } else if (typeof e.alpha === "number" && !Number.isNaN(e.alpha)) {
-      heading = (360 - e.alpha) % 360;
+      const screenAngle = (screen.orientation && typeof screen.orientation.angle === "number")
+        ? screen.orientation.angle
+        : (typeof window.orientation === "number" ? window.orientation : 0);
+      heading = (360 - e.alpha + screenAngle) % 360;
     }
     if (heading == null) return;
+    heading = ((heading % 360) + 360) % 360;
 
-    state.headingDeg = Math.round(heading);
+    // Continuous unwrapped smoothing (prevents 359° -> 1° backwards spin)
+    // 0°/360° 境界での逆回転を防ぎ、滑らかに追従させる連続角度スムージング
+    if (state.smoothHeadingDeg == null) {
+      state.smoothHeadingDeg = heading;
+    } else {
+      const prevNorm = ((state.smoothHeadingDeg % 360) + 360) % 360;
+      let delta = heading - prevNorm;
+      if (delta > 180) delta -= 360;
+      if (delta < -180) delta += 360;
+      state.smoothHeadingDeg += delta * 0.32;
+    }
+
+    state.headingDeg = Math.round(((state.smoothHeadingDeg % 360) + 360) % 360);
     const btn = $("btn-compass");
     btn.classList.add("active");
     btn.textContent = `🧭 ${window.FieldAtlasGPX.bearingLabel(state.headingDeg)} ${state.headingDeg}°`;
 
     updateGpsMarker();
     applyMapRotation();
+    updateCompassOverlay();
   }
 
   async function enableCompass() {
     if (state.compassEnabled) {
       showToast("方角センサーは有効です");
-      return;
+      return true;
     }
     try {
-      if (
+      const isIOSPerm =
         typeof DeviceOrientationEvent !== "undefined" &&
-        typeof DeviceOrientationEvent.requestPermission === "function"
-      ) {
+        typeof DeviceOrientationEvent.requestPermission === "function";
+      if (isIOSPerm) {
         const res = await DeviceOrientationEvent.requestPermission();
         if (res !== "granted") {
           showToast("方角の許可が拒否されました");
-          return;
+          return false;
         }
-      }
-      if ("ondeviceorientationabsolute" in window) {
+        window.addEventListener("deviceorientation", handleOrientation, true);
+      } else if ("ondeviceorientationabsolute" in window) {
         window.addEventListener("deviceorientationabsolute", handleOrientation, true);
       } else {
         window.addEventListener("deviceorientation", handleOrientation, true);
       }
       state.compassEnabled = true;
       $("btn-compass").classList.add("active");
-      $("btn-compass").textContent = "🧭 方角ON";
+      $("btn-compass").textContent = "🧭 ON";
       showToast("方角センサーを有効にしました");
+      updateCompassOverlay();
+      return true;
     } catch {
       showToast("この端末では方角センサーを利用できません");
+      return false;
     }
+  }
+
+  function updateCompassOverlay() {
+    const ov = $("compass-overlay");
+    if (!ov) return;
+    ov.classList.toggle("hidden", !state.showCompassOverlay);
+    $("btn-compass-overlay").classList.toggle("active", state.showCompassOverlay);
+    if (!state.showCompassOverlay) return;
+
+    const dial = $("compass-dial");
+    const needle = $("compass-needle");
+    const readout = $("compass-readout");
+    const h = state.smoothHeadingDeg != null ? state.smoothHeadingDeg : 0;
+
+    if (state.navMode === "heading_up") {
+      // In Heading-Up, rotate the dial so red N points to true North on the rotated map
+      dial.setAttribute("transform", `rotate(${(-h).toFixed(1)} 120 120)`);
+      needle.setAttribute("transform", "rotate(0 120 120)");
+    } else {
+      // In North-Up, keep N at top and rotate the sky-blue heading needle
+      dial.setAttribute("transform", "rotate(0 120 120)");
+      needle.setAttribute("transform", `rotate(${h.toFixed(1)} 120 120)`);
+    }
+
+    if (state.headingDeg != null) {
+      const modeTag = state.navMode === "heading_up" ? " ・ HU" : "";
+      readout.textContent = `${window.FieldAtlasGPX.bearingLabel(state.headingDeg)} ${state.headingDeg}°${modeTag}`;
+    } else {
+      readout.textContent = "方角オフ（上の 🧭 方角 をタップ）";
+    }
+  }
+
+  function setCompassOverlayVisible(show) {
+    state.showCompassOverlay = !!show;
+    window.FieldAtlasDB.setSetting("showCompassOverlay", state.showCompassOverlay).catch(() => {});
+    updateCompassOverlay();
   }
 
   function applyMapRotation() {
     const vp = document.querySelector(".fa-map-viewport");
     const mapEl = $("map");
-    if (state.navMode === "heading_up" && state.headingDeg != null) {
-      vp.classList.add("heading-up");
-      mapEl.style.transform = `rotate(${-state.headingDeg}deg)`;
+    const isHU = state.navMode === "heading_up";
+    const wasHU = vp.classList.contains("heading-up");
+
+    if (isHU) {
+      if (!wasHU) {
+        vp.classList.add("heading-up");
+        state.map.invalidateSize({ animate: false });
+        if (state.gpsLatLon) {
+          state.map.setView([state.gpsLatLon.lat, state.gpsLatLon.lon], state.map.getZoom(), { animate: false });
+        }
+      }
+      const rot = state.smoothHeadingDeg != null ? -state.smoothHeadingDeg : 0;
+      mapEl.style.transform = `rotate(${rot.toFixed(1)}deg)`;
     } else {
-      vp.classList.remove("heading-up");
-      mapEl.style.transform = "";
+      if (wasHU) {
+        vp.classList.remove("heading-up");
+        mapEl.style.transform = "";
+        state.map.invalidateSize({ animate: false });
+        if (state.gpsLatLon) {
+          state.map.setView([state.gpsLatLon.lat, state.gpsLatLon.lon], state.map.getZoom(), { animate: false });
+        }
+      } else {
+        mapEl.style.transform = "";
+      }
     }
   }
 
-  function setNavMode(mode) {
+  async function setNavMode(mode) {
+    if (mode === "heading_up" && !state.compassEnabled) {
+      const ok = await enableCompass();
+      if (!ok) return;
+    }
     state.navMode = mode;
     const btnH = $("btn-heading-mode");
     const btnG = $("btn-gps");
@@ -337,16 +417,14 @@
     btnG.classList.toggle("active", mode === "follow" || mode === "heading_up");
 
     if (mode === "heading_up") {
-      if (!state.compassEnabled) enableCompass();
       startGpsWatch(true);
       showToast("ヘディングアップ（進行方向を上）");
     } else if (mode === "follow") {
       startGpsWatch(true);
-      showToast("現在地を追従");
+      showToast("現在地を追従（北を上）");
     }
     applyMapRotation();
-    // Refresh Leaflet size when toggling oversized viewport / 回転枠の切替時にサイズ再計算
-    setTimeout(() => state.map.invalidateSize(), 60);
+    updateCompassOverlay();
   }
 
   // ------------------------------------------------------------------
@@ -997,6 +1075,9 @@
     window.addEventListener("offline", updateNetStatus);
 
     $("btn-compass").addEventListener("click", enableCompass);
+    $("btn-compass-overlay").addEventListener("click", () => {
+      setCompassOverlayVisible(!state.showCompassOverlay);
+    });
     $("btn-credit").addEventListener("click", () => {
       closeAllSheets();
       $("credit-sheet").classList.remove("hidden");
@@ -1188,17 +1269,20 @@
     initMap();
     bindEvents();
 
-    const [pins, tracks, lastView, threshold] = await Promise.all([
+    const [pins, tracks, lastView, threshold, showOverlay] = await Promise.all([
       window.FieldAtlasDB.listPins(),
       window.FieldAtlasDB.listTracks(),
       window.FieldAtlasDB.getSetting("lastView", null),
       window.FieldAtlasDB.getSetting("alertThresholdM", 30),
+      window.FieldAtlasDB.getSetting("showCompassOverlay", false),
     ]);
 
     state.pins = pins;
     state.tracks = tracks;
     state.alertThresholdM = threshold;
+    state.showCompassOverlay = !!showOverlay;
     $("alert-threshold-input").value = String(threshold);
+    updateCompassOverlay();
 
     if (lastView && Number.isFinite(lastView.lat) && Number.isFinite(lastView.lon)) {
       state.map.setView([lastView.lat, lastView.lon], lastView.zoom || 12);
