@@ -325,13 +325,14 @@
     if (!state.gpsLatLon) return;
     const ll = [state.gpsLatLon.lat, state.gpsLatLon.lon];
     if (!state.gpsMarker) {
-      state.gpsMarker = L.marker(ll, { icon: buildGpsIcon(), zIndexOffset: 1000 }).addTo(state.map);
+      state.gpsMarker = L.marker(ll, { icon: buildGpsIcon(), zIndexOffset: 1000, interactive: false }).addTo(state.map);
       state.gpsCircle = L.circle(ll, {
         radius: state.gpsAccuracy || 15,
         color: "#38bdf8",
         fillColor: "#38bdf8",
         fillOpacity: 0.14,
         weight: 1,
+        interactive: false,
       }).addTo(state.map);
     } else {
       state.gpsMarker.setLatLng(ll);
@@ -1261,15 +1262,6 @@
       $("credit-sheet").classList.remove("hidden");
     });
 
-  function applyFabSide(side) {
-    const isRight = side === "right";
-    $("fab-group").classList.toggle("right", isRight);
-    const btn = $("btn-flip-fab");
-    if (btn) {
-      btn.textContent = isRight ? "👉 右側（⇄ 反転）" : "👈 左側（⇄ 反転）";
-    }
-  }
-
     $("btn-flip-fab").addEventListener("click", () => {
       const isRight = !$("fab-group").classList.contains("right");
       const side = isRight ? "right" : "left";
@@ -1472,6 +1464,15 @@
       refreshCacheUI();
       showToast("保存済み地図を消去しました");
     });
+  }
+
+  function applyFabSide(side) {
+    const isRight = side === "right";
+    $("fab-group").classList.toggle("right", isRight);
+    const btn = $("btn-flip-fab");
+    if (btn) {
+      btn.textContent = isRight ? "👉 右側（⇄ 反転）" : "👈 左側（⇄ 反転）";
+    }
   }
 
   async function init() {
