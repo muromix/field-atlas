@@ -619,9 +619,6 @@
         vp.classList.remove("heading-up");
         mapEl.style.transform = "";
         state.map.invalidateSize({ animate: false });
-        if (state.gpsLatLon) {
-          state.map.setView([state.gpsLatLon.lat, state.gpsLatLon.lon], state.map.getZoom(), { animate: false });
-        }
       } else {
         mapEl.style.transform = "";
       }
@@ -1298,7 +1295,13 @@
     });
     window.addEventListener("offline", updateNetStatus);
 
-    $("btn-compass").addEventListener("click", enableCompass);
+    $("btn-compass").addEventListener("click", async () => {
+      const ok = await enableCompass();
+      if (ok) {
+        setCompassOverlayVisible(true);
+        await setNavMode("heading_up");
+      }
+    });
     $("btn-compass-overlay").addEventListener("click", () => {
       setCompassOverlayVisible(!state.showCompassOverlay);
     });
