@@ -30,6 +30,7 @@
     headingDeg: null,
     smoothHeadingDeg: null,
     showCompassOverlay: false,
+    preferHeadingUp: false,
     navMode: "free", // "free" | "follow" | "heading_up"
 
     // Pins / ピン
@@ -638,6 +639,7 @@
     btnG.classList.toggle("active", mode === "follow" || mode === "heading_up");
 
     if (mode === "heading_up") {
+      state.preferHeadingUp = true;
       startGpsWatch(true);
       showToast("ヘディングアップ（進行方向を上）");
     } else if (mode === "follow") {
@@ -1310,9 +1312,17 @@
       $("credit-sheet").classList.remove("hidden");
     });
 
-    $("btn-gps").addEventListener("click", () => setNavMode("follow"));
+    $("btn-gps").addEventListener("click", () => {
+      setNavMode(state.preferHeadingUp ? "heading_up" : "follow");
+    });
     $("btn-heading-mode").addEventListener("click", () => {
-      setNavMode(state.navMode === "heading_up" ? "follow" : "heading_up");
+      if (state.navMode === "heading_up") {
+        state.preferHeadingUp = false;
+        setNavMode("follow");
+      } else {
+        state.preferHeadingUp = true;
+        setNavMode("heading_up");
+      }
     });
     $("btn-add-pin-here").addEventListener("click", () => {
       const pt = state.gpsLatLon
