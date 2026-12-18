@@ -157,7 +157,7 @@
       layerMap[cfg.label] = state.baseLayers[key];
     }
     L.control.layers(layerMap, {}, { position: "topright" }).addTo(state.map);
-    L.control.scale({ imperial: false, position: "bottomleft" }).addTo(state.map);
+    L.control.scale({ imperial: false, position: "bottomright" }).addTo(state.map);
 
     state.map.on("baselayerchange", (e) => {
       for (const [key, layer] of Object.entries(state.baseLayers)) {

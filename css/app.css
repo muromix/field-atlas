@@ -345,11 +345,11 @@ input, textarea {
   text-decoration: none;
 }
 
-/* Floating Action Buttons / 右下ボタン */
+/* Floating Action Buttons (Left Thumb) / 左下操作ボタン */
 .fa-fab-group {
   position: absolute;
-  right: 12px;
-  bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 14px);
+  left: 12px;
+  bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 34px);
   z-index: 660;
   display: flex;
   flex-direction: column;
@@ -386,7 +386,7 @@ input, textarea {
   height: 40px;
   font-size: 18px;
   font-weight: 700;
-  align-self: flex-end;
+  align-self: flex-start;
 }
 
 /* Toast / トースト */
