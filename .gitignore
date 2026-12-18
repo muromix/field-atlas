@@ -10,3 +10,7 @@ Thumbs.db
 data/
 photos/
 thumbs/
+
+# Python test cache / テストの一時ファイル
+__pycache__/
+*.pyc
