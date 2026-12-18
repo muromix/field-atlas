@@ -29,6 +29,7 @@
     compassEnabled: false,
     headingDeg: null,
     smoothHeadingDeg: null,
+    slideScale: 1,
     showCompassOverlay: false,
     preferHeadingUp: false,
     navMode: "free", // "free" | "follow" | "heading_up"
@@ -158,6 +159,8 @@
     }
     L.control.layers(layerMap, {}, { position: "topright" }).addTo(state.map);
     L.control.scale({ imperial: false, position: "bottomright" }).addTo(state.map);
+    // Handle for automated tests (tests/test_field_atlas_pwa.py) / 自動テスト用の参照
+    window.__faMap = state.map;
 
     state.map.on("baselayerchange", (e) => {
       for (const [key, layer] of Object.entries(state.baseLayers)) {
@@ -208,6 +211,9 @@
     // - Double-tap & hold + slide down/up: smooth 0.25-step zoom in/out (zero flicker with cached tiles)
     // - Single 2-finger tap: instant zoom out (-1)
     // 片手ズーム：ダブルタップで即拡大／2回目を押したまま上下スライドで 0.25 刻み拡縮
+    const DOUBLE_TAP_MS = 380;
+    const DOUBLE_TAP_PX = 48;
+    const SLIDE_PX_PER_ZOOM = 55;
     let lastTapTime = 0;
     let lastTapX = 0;
     let lastTapY = 0;
@@ -221,22 +227,27 @@
     let singleMoved = false;
     let twoFingerStart = 0;
     let twoFingerMoved = false;
+    let twoFingerOrigin = [];
     const mapEl = state.map.getContainer();
+    const clampZoom = (z) => Math.max(state.map.getMinZoom(), Math.min(state.map.getMaxZoom(), z));
+    // Slide scale is kept in state so heading-up rotation updates do not wipe it mid-gesture
+    // スライド中の拡大率は state に置き、方角の更新で回転を書き直しても消えないようにする
     const applySlideScale = (scale) => {
-      const rot = state.navMode === "heading_up" && state.smoothHeadingDeg != null
-        ? `rotate(${(-state.smoothHeadingDeg).toFixed(1)}deg) `
-        : "";
-      mapEl.style.transform = scale === 1 ? (rot ? rot.trim() : "") : `${rot}scale(${scale.toFixed(3)})`;
+      state.slideScale = scale;
+      mapEl.style.transform = buildMapTransform();
     };
 
     const zoomAt = (clientX, clientY, delta) => {
+      const nextZoom = clampZoom(Math.round(state.map.getZoom()) + delta);
+      if (nextZoom === state.map.getZoom()) return;
+      // Rotated (heading-up) or following: zoom around the center (tap point math is wrong when rotated)
+      // 回転中・追従中は中心で拡縮（回転した地図ではタップ位置の換算がずれるため）
+      if (state.navMode !== "free" || mapEl.style.transform.includes("rotate")) {
+        state.map.setZoom(nextZoom, { animate: true });
+        return;
+      }
       const rect = mapEl.getBoundingClientRect();
-      const pt = L.point(clientX - rect.left, clientY - rect.top);
-      const latlng = state.map.containerPointToLatLng(pt);
-      const nextZoom = Math.max(
-        state.map.getMinZoom(),
-        Math.min(state.map.getMaxZoom(), Math.round(state.map.getZoom()) + delta)
-      );
+      const latlng = state.map.containerPointToLatLng(L.point(clientX - rect.left, clientY - rect.top));
       state.map.setZoomAround(latlng, nextZoom, { animate: true });
     };
 
@@ -246,6 +257,8 @@
         if (e.touches.length === 2) {
           twoFingerStart = Date.now();
           twoFingerMoved = false;
+          twoFingerOrigin = Array.from(e.touches, (t) => ({ id: t.identifier, x: t.clientX, y: t.clientY }));
+          lastTapTime = 0;
           if (oneFingerZoom) {
             oneFingerZoom = false;
             applySlideScale(1);
@@ -262,7 +275,7 @@
         const dx = t.clientX - lastTapX;
         const dy = t.clientY - lastTapY;
 
-        if (now - lastTapTime < 320 && dx * dx + dy * dy < 48 * 48) {
+        if (now - lastTapTime < DOUBLE_TAP_MS && dx * dx + dy * dy < DOUBLE_TAP_PX * DOUBLE_TAP_PX) {
           e.preventDefault();
           e.stopPropagation();
           oneFingerZoom = true;
@@ -284,7 +297,11 @@
       "touchmove",
       (e) => {
         if (twoFingerStart) {
-          twoFingerMoved = true;
+          // Small finger jitter still counts as a tap / 指の小さな揺れはタップのまま
+          for (const t of e.touches) {
+            const o = twoFingerOrigin.find((p) => p.id === t.identifier);
+            if (o && Math.hypot(t.clientX - o.x, t.clientY - o.y) > 14) twoFingerMoved = true;
+          }
           return;
         }
         if (oneFingerZoom && e.touches.length === 1) {
@@ -294,22 +311,16 @@
           const dy = t.clientY - zoomStartY;
           if (Math.abs(dy) > 8) zoomDragged = true;
           if (zoomDragged) {
-            const rawZoom = Math.max(
-              state.map.getMinZoom(),
-              Math.min(state.map.getMaxZoom(), zoomStartLevel + dy / 55)
-            );
-            lastAppliedZoom = rawZoom;
-            const nextInt = Math.round(rawZoom);
-            if (nextInt !== state.map.getZoom()) {
-              // Crossed an integer zoom boundary -> load crisp tiles for the new level
-              // 整数ズームをまたいだ瞬間に新しい詳細タイルへ切り替え
-              applySlideScale(1);
-              state.map.setZoom(nextInt, { animate: false });
-              zoomStartLevel = nextInt;
-              zoomStartY = t.clientY;
-            } else {
-              applySlideScale(Math.pow(2, rawZoom - zoomStartLevel));
+            // Target zoom is measured from the gesture origin (never re-based) so the scale stays continuous
+            // 目標の倍率は押し始めから測り、途中で起点を付け直さない（見た目が途切れない）
+            const target = clampZoom(zoomStartLevel + dy / SLIDE_PX_PER_ZOOM);
+            lastAppliedZoom = target;
+            if (Math.abs(target - state.map.getZoom()) >= 0.5) {
+              // Halfway to the next level: switch tiles, then keep the same on-screen size via CSS scale
+              // 次の段の半分まで来たらタイルを切り替え、同じフレームで CSS の拡大率を合わせて大きさを保つ
+              state.map.setZoom(clampZoom(Math.round(target)), { animate: false });
             }
+            applySlideScale(Math.pow(2, target - state.map.getZoom()));
           }
           return;
         }
@@ -326,10 +337,25 @@
     mapEl.addEventListener(
       "touchend",
       (e) => {
-        if (twoFingerStart && !twoFingerMoved && e.touches.length === 0 && Date.now() - twoFingerStart < 280) {
+        if (twoFingerStart) {
+          // Fingers often lift one after another: wait until both are up
+          // 2 本の指は少しずれて離れるので、両方離れるまで待つ
+          if (e.touches.length > 0) return;
+          const isTap = !twoFingerMoved && Date.now() - twoFingerStart < 450;
           twoFingerStart = 0;
-          const t = e.changedTouches[0];
-          zoomAt(t.clientX, t.clientY, -1);
+          lastTapTime = 0;
+          if (isTap) {
+            // Run after Leaflet's own pinch-end handler, which would otherwise snap the zoom back
+            // Leaflet のピンチ終了処理（倍率を元に戻す）の後で縮小する
+            const t = e.changedTouches[0];
+            const x = t.clientX, y = t.clientY;
+            setTimeout(() => {
+              // If Leaflet is still animating its snap-back, setZoom would be ignored: wait for it
+              // 戻しの動きの最中は拡縮の指示が無視されるので、終わるのを待つ
+              if (state.map._animatingZoom) state.map.once("zoomend", () => zoomAt(x, y, -1));
+              else zoomAt(x, y, -1);
+            }, 0);
+          }
           return;
         }
 
@@ -338,17 +364,20 @@
           e.stopPropagation();
           oneFingerZoom = false;
           lastTapTime = 0;
-          applySlideScale(1);
           state.map.dragging.enable();
           if (zoomDragged) {
-            const diff = lastAppliedZoom - state.map.getZoom();
-            let finalZoom = state.map.getZoom();
-            if (diff > 0.25) finalZoom = Math.min(state.map.getMaxZoom(), finalZoom + 1);
-            else if (diff < -0.25) finalZoom = Math.max(state.map.getMinZoom(), finalZoom - 1);
+            // Hand off the current look to Leaflet (nearest 0.25 step, almost no visible change),
+            // then glide to the nearest whole level so tiles end up crisp
+            // 今の見た目のまま Leaflet に渡し（0.25 刻み・ほぼ変化なし）、近い整数の段へ動きで寄せる
+            const handoff = clampZoom(Math.round(lastAppliedZoom * 4) / 4);
+            if (handoff !== state.map.getZoom()) state.map.setZoom(handoff, { animate: false });
+            applySlideScale(1);
+            const finalZoom = clampZoom(Math.round(lastAppliedZoom));
             if (finalZoom !== state.map.getZoom()) {
-              state.map.setZoom(finalZoom, { animate: false });
+              requestAnimationFrame(() => state.map.setZoom(finalZoom, { animate: true }));
             }
           } else {
+            applySlideScale(1);
             const t = e.changedTouches[0];
             zoomAt(t.clientX, t.clientY, +1);
           }
@@ -620,6 +649,18 @@
     updateCompassOverlay();
   }
 
+  // Rotation (heading-up) + temporary 1-finger slide scale, combined so neither overwrites the other
+  // 方角の回転と 1 本指スライド中の拡大率を 1 つにまとめる（片方がもう片方を消さないように）
+  function buildMapTransform() {
+    const parts = [];
+    if (state.navMode === "heading_up") {
+      const rot = state.smoothHeadingDeg != null ? -state.smoothHeadingDeg : 0;
+      parts.push(`rotate(${rot.toFixed(1)}deg)`);
+    }
+    if (state.slideScale !== 1) parts.push(`scale(${state.slideScale.toFixed(4)})`);
+    return parts.join(" ");
+  }
+
   function applyMapRotation() {
     const vp = document.querySelector(".fa-map-viewport");
     const mapEl = $("map");
@@ -633,17 +674,16 @@
         state.map.invalidateSize({ animate: false });
         state.map.setView(c, state.map.getZoom(), { animate: false });
       }
-      const rot = state.smoothHeadingDeg != null ? -state.smoothHeadingDeg : 0;
-      mapEl.style.transform = `rotate(${rot.toFixed(1)}deg)`;
+      mapEl.style.transform = buildMapTransform();
     } else {
       if (wasHU) {
         const c = state.map.getCenter();
         vp.classList.remove("heading-up");
-        mapEl.style.transform = "";
+        mapEl.style.transform = buildMapTransform();
         state.map.invalidateSize({ animate: false });
         state.map.setView(c, state.map.getZoom(), { animate: false });
       } else {
-        mapEl.style.transform = "";
+        mapEl.style.transform = buildMapTransform();
       }
     }
   }

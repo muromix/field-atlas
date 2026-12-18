@@ -220,6 +220,87 @@ def test_pwa_e2e_and_logic(server_url, tmp_path):
             }"""
         )
         assert slide_zoom_ok
+        page.wait_for_timeout(700)
+
+        # 10. Slide zoom stays visually continuous across level switches
+        # 段が切り替わっても見た目の大きさが途切れない（実際の段 × CSS の拡大率 ＝ 2^(dy/55)）
+        continuity = page.evaluate(
+            """() => {
+                const el = document.getElementById('map');
+                const map = window.__faMap;
+                const rect = el.getBoundingClientRect();
+                const cx = rect.left + rect.width / 2;
+                const cy = rect.top + rect.height / 2;
+                const mk = (x, y) => new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
+                const fire = (type, x, y, down) => {
+                    const t = mk(x, y);
+                    el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true,
+                        touches: down ? [t] : [], changedTouches: [t] }));
+                };
+                const scaleOf = () => {
+                    const m = (el.style.transform || '').match(/scale\\(([\\d.]+)\\)/);
+                    return m ? parseFloat(m[1]) : 1;
+                };
+                map.setZoom(12, { animate: false });
+                const z0 = map.getZoom();
+                fire('touchstart', cx, cy, true); fire('touchend', cx, cy, false);
+                fire('touchstart', cx, cy, true);
+                const errs = [];
+                for (let dy = 10; dy <= 140; dy += 10) {
+                    fire('touchmove', cx, cy + dy, true);
+                    const visual = (map.getZoom() - z0) + Math.log2(scaleOf());
+                    const want = dy / 55;
+                    if (Math.abs(visual - want) > 0.01) errs.push([dy, visual, want]);
+                }
+                fire('touchend', cx, cy + 140, false);
+                return { errs, levelSwitched: map.getZoom() !== z0 };
+            }"""
+        )
+        assert continuity["errs"] == [], continuity
+        assert continuity["levelSwitched"]
+        page.wait_for_timeout(700)
+        assert page.evaluate("Number.isInteger(window.__faMap.getZoom())")
+        assert page.evaluate("document.getElementById('map').style.transform.indexOf('scale') === -1")
+
+        # 11. Double-tap (+1) and staggered, jittery 2-finger tap (-1)
+        # ダブルタップで +1、2 本指を少し揺らしてずらして離しても -1
+        z_before = page.evaluate(
+            """() => {
+                const el = document.getElementById('map');
+                const map = window.__faMap;
+                map.setZoom(12, { animate: false });
+                const r = el.getBoundingClientRect();
+                const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+                const t = new Touch({ identifier: 1, target: el, clientX: cx, clientY: cy });
+                const ev = (type, touches) => el.dispatchEvent(new TouchEvent(type,
+                    { bubbles: true, cancelable: true, touches, changedTouches: [t] }));
+                ev('touchstart', [t]); ev('touchend', []);
+                ev('touchstart', [t]); ev('touchend', []);
+                return map.getZoom();
+            }"""
+        )
+        page.wait_for_timeout(700)
+        assert page.evaluate("window.__faMap.getZoom()") == 13, z_before
+
+        page.evaluate(
+            """() => {
+                const el = document.getElementById('map');
+                const r = el.getBoundingClientRect();
+                const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+                const a = new Touch({ identifier: 5, target: el, clientX: cx - 40, clientY: cy });
+                const b = new Touch({ identifier: 6, target: el, clientX: cx + 40, clientY: cy });
+                const b2 = new Touch({ identifier: 6, target: el, clientX: cx + 44, clientY: cy + 3 });
+                const ev = (type, touches, changed) => el.dispatchEvent(new TouchEvent(type,
+                    { bubbles: true, cancelable: true, touches, changedTouches: changed }));
+                ev('touchstart', [a], [a]);
+                ev('touchstart', [a, b], [b]);
+                ev('touchmove', [a, b2], [b2]);
+                ev('touchend', [b2], [a]);
+                ev('touchend', [], [b2]);
+            }"""
+        )
+        page.wait_for_timeout(700)
+        assert page.evaluate("window.__faMap.getZoom()") == 12
 
         assert errors == [], f"Errors occurred during interactions: {errors}"
         browser.close()
