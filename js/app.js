@@ -994,11 +994,14 @@
     list.innerHTML = sorted
       .map((p) => {
         const meta = PIN_META[p.pinType] || PIN_META.shooting;
-        const photoBadge = p.photoDataUrl ? " 📷" : "";
+        const thumb = p.photoDataUrl
+          ? `<img class="fa-list-thumb" src="${p.photoDataUrl}" alt="写真" data-photo-pin-id="${p.id}" />`
+          : `<div class="fa-list-thumb fa-list-thumb-none">写真なし</div>`;
         return `
           <div class="fa-list-item" data-pin-id="${p.id}">
+            ${thumb}
             <div class="fa-list-main">
-              <div class="fa-list-title">${meta.icon} ${escapeHtml(p.title)}${photoBadge}</div>
+              <div class="fa-list-title">${meta.icon} ${escapeHtml(p.title)}</div>
               <div class="fa-list-sub">${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}${p.memo ? " ・ " + escapeHtml(p.memo) : ""}</div>
             </div>
             <button type="button" class="fa-mini-btn">開く</button>
@@ -1006,6 +1009,14 @@
         `;
       })
       .join("");
+
+    list.querySelectorAll(".fa-list-thumb[data-photo-pin-id]").forEach((img) => {
+      img.addEventListener("click", (e) => {
+        e.stopPropagation(); // the photo opens big; the rest of the row opens the pin / 写真は大きく、行のほかの所はピンを開く
+        const pin = state.pins.find((x) => x.id === img.dataset.photoPinId);
+        if (pin) openPhotoViewer(pin.photoDataUrl, pin.title);
+      });
+    });
 
     list.querySelectorAll(".fa-list-item").forEach((row) => {
       row.addEventListener("click", () => {
@@ -1015,6 +1026,18 @@
         openEditPinSheet(pin.id);
       });
     });
+  }
+
+  function openPhotoViewer(src, caption) {
+    if (!src) return;
+    $("photo-viewer-img").src = src;
+    $("photo-viewer-caption").textContent = caption || "";
+    $("photo-viewer").classList.remove("hidden");
+  }
+
+  function closePhotoViewer() {
+    $("photo-viewer").classList.add("hidden");
+    $("photo-viewer-img").src = "";
   }
 
   function escapeHtml(str) {
@@ -1966,6 +1989,11 @@
     $("input-camera").addEventListener("change", handlePhotoSelected);
     $("input-gallery").addEventListener("change", handlePhotoSelected);
     $("btn-remove-photo").addEventListener("click", () => setDraftPhoto(null));
+    // Photo in the pin sheet and the full-screen view / ピンの欄の写真と、画面いっぱいの表示
+    $("pin-photo-img").addEventListener("click", () => {
+      openPhotoViewer(state.draftPhotoDataUrl, $("pin-title-input").value.trim());
+    });
+    $("photo-viewer").addEventListener("click", closePhotoViewer);
     $("btn-toggle-move").addEventListener("click", togglePinMoveLock);
     $("btn-save-pin").addEventListener("click", saveCurrentPin);
     $("btn-delete-pin").addEventListener("click", deleteCurrentPin);

@@ -17,6 +17,8 @@ import http.server
 import pathlib
 import socketserver
 import threading
+import base64
+import json
 import math
 import pytest
 from playwright.sync_api import sync_playwright
@@ -263,6 +265,47 @@ def test_pwa_e2e_and_logic(server_url, tmp_path):
         assert page.text_content("#pin-lock-status").startswith("🔓")
         page.click("#btn-delete-pin")
         page.wait_for_timeout(200)
+        assert page.locator(".fa-pin-badge").count() == 0
+
+        # 7b. Pin list: photo thumbnails; tapping a photo shows it full screen
+        # ピン一覧：写真の小さな絵。写真を押すと画面いっぱいに出る
+        photo_url = "data:image/png;base64," + base64.b64encode(tiny_png).decode()
+        pins_json = tmp_path / "photo_pins.json"
+        pins_json.write_text(json.dumps({"schemaVersion": 1, "pins": [
+            {"id": "ph1", "pinType": "bird", "title": "フクロウの洞", "lat": 43.0612, "lon": 141.3521,
+             "photoDataUrl": photo_url, "createdAt": "2026-12-18T07:00:00Z"},
+            {"id": "ph2", "pinType": "parking", "title": "駐車場", "lat": 43.0600, "lon": 141.3500,
+             "photoDataUrl": None, "createdAt": "2026-12-17T07:00:00Z"},
+        ]}, ensure_ascii=False), encoding="utf-8")
+        page.click('[data-tab="pins"]')
+        page.set_input_files("#input-import-json", str(pins_json))
+        page.wait_for_timeout(300)
+        assert page.locator("#pins-list img.fa-list-thumb").count() == 1
+        assert page.locator("#pins-list .fa-list-thumb-none").count() == 1
+        viewer_hidden = "() => document.getElementById('photo-viewer').classList.contains('hidden')"
+        assert page.evaluate(viewer_hidden)
+        page.click("#pins-list img.fa-list-thumb")
+        assert not page.evaluate(viewer_hidden)
+        assert page.get_attribute("#photo-viewer-img", "src") == photo_url
+        assert page.text_content("#photo-viewer-caption") == "フクロウの洞"
+        # the photo does not also open the pin / 写真を押してもピンの欄は開かない
+        assert page.locator("#pin-sheet").evaluate("el => el.classList.contains('hidden')")
+        page.click("#photo-viewer")
+        assert page.evaluate(viewer_hidden)
+        # the rest of the row opens the pin; its photo also opens full screen
+        # 行のほかの所はピンの欄を開く。欄の写真も押すと大きく出る
+        page.click('#pins-list .fa-list-item[data-pin-id="ph1"] .fa-list-main')
+        assert not page.locator("#pin-sheet").evaluate("el => el.classList.contains('hidden')")
+        page.click("#pin-photo-img")
+        assert not page.evaluate(viewer_hidden)
+        page.click("#btn-close-photo-viewer")
+        assert page.evaluate(viewer_hidden)
+        # leave no pins behind for the later steps / 後の確かめのためにピンを残さない
+        page.click("#btn-delete-pin")
+        page.wait_for_timeout(150)
+        page.locator(".fa-pin-badge").first.click()
+        page.click("#btn-delete-pin")
+        page.wait_for_timeout(150)
         assert page.locator(".fa-pin-badge").count() == 0
 
         # 8. Verify GPX upload & Track Follow HUD

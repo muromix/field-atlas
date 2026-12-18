@@ -116,6 +116,13 @@
       <button type="button" class="fa-fab fa-fab-gps" id="btn-gps" title="現在地を表示・追従">◎</button>
     </div>
 
+    <!-- Full-screen photo / 写真を画面いっぱいに -->
+    <div class="fa-photo-viewer hidden" id="photo-viewer" role="dialog" aria-label="写真">
+      <button type="button" class="fa-photo-viewer-close" id="btn-close-photo-viewer" aria-label="閉じる">&times;</button>
+      <img id="photo-viewer-img" alt="" />
+      <div class="fa-photo-viewer-caption" id="photo-viewer-caption"></div>
+    </div>
+
     <!-- Toast / トースト通知 -->
     <div class="fa-toast hidden" id="toast"></div>
 
@@ -193,7 +200,7 @@
             <input type="file" id="input-import-json" accept=".json,application/json" hidden />
           </label>
         </div>
-        <div class="fa-hint">地図を長押し、または右下の 📍 ボタンでピンを追加できます。データは iPhone 内だけに保存されます。</div>
+        <div class="fa-hint">地図を長押し、または 📍 ボタンでピンを追加できます。写真を押すと大きく出ます。データは iPhone 内だけに保存されます。</div>
         <div class="fa-list" id="pins-list"></div>
       </div>
     </section>

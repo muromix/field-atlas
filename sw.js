@@ -2,7 +2,7 @@
  * フィールドアトラス用 Service Worker（アプリ本体＋地理院タイルの高速オフライン配信）
  */
 
-const SHELL_CACHE = "field-atlas-shell-v47";
+const SHELL_CACHE = "field-atlas-shell-v48";
 const TILE_CACHE = "field-atlas-gsi-tiles-v1";
 
 const SHELL_ASSETS = [
