@@ -200,10 +200,16 @@
         <div class="fa-setting-row">
           <label for="cache-zmin">縮尺範囲（ズーム）</label>
           <div class="fa-row-gap">
-            <input type="number" class="fa-input fa-input-sm" id="cache-zmin" min="10" max="17" value="13" />
+            <input type="number" class="fa-input fa-input-sm" id="cache-zmin" min="2" max="18" value="13" />
             <span>〜</span>
-            <input type="number" class="fa-input fa-input-sm" id="cache-zmax" min="10" max="17" value="15" />
+            <input type="number" class="fa-input fa-input-sm" id="cache-zmax" min="2" max="18" value="15" />
           </div>
+        </div>
+
+        <div class="fa-row-gap">
+          <button type="button" class="fa-mini-btn" data-zmin="2" data-zmax="18">最小〜最大 (2〜18)</button>
+          <button type="button" class="fa-mini-btn" data-zmin="12" data-zmax="18">撮影地 (12〜18)</button>
+          <button type="button" class="fa-mini-btn" data-zmin="13" data-zmax="15">標準 (13〜15)</button>
         </div>
 
         <div class="fa-hint" id="cache-estimate">現在の画面範囲の枚数：—</div>

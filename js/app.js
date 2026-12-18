@@ -1010,6 +1010,13 @@
     $("cache-layer-select").addEventListener("change", refreshCacheUI);
     $("cache-zmin").addEventListener("change", refreshCacheUI);
     $("cache-zmax").addEventListener("change", refreshCacheUI);
+    document.querySelectorAll("[data-zmin][data-zmax]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        $("cache-zmin").value = btn.dataset.zmin;
+        $("cache-zmax").value = btn.dataset.zmax;
+        refreshCacheUI();
+      });
+    });
     $("btn-start-cache").addEventListener("click", startTilePrecache);
     $("btn-clear-cache").addEventListener("click", async () => {
       await window.FieldAtlasTiles.clearTileCache();
