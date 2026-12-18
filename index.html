@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Field Atlas" />
+  <meta name="theme-color" content="#0f1419" />
+  <title>Field Atlas — 現地撮影ガイド</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png" />
+  <link rel="stylesheet" href="./vendor/leaflet.css" />
+  <link rel="stylesheet" href="./css/app.css" />
+</head>
+<body>
+  <div class="fa-shell">
+    <!-- Top Floating Bar / 上部バー -->
+    <header class="fa-topbar">
+      <div class="fa-brand">
+        <span class="fa-dot" id="net-dot"></span>
+        <span class="fa-title">Field Atlas</span>
+        <span class="fa-pill" id="net-pill">ONLINE</span>
+      </div>
+      <div class="fa-top-actions">
+        <button type="button" class="fa-chip-btn" id="btn-compass" title="方角センサーを有効化">🧭 方角をオン</button>
+        <button type="button" class="fa-chip-btn" id="btn-credit" title="地理院タイルの出典">ℹ️ 出典</button>
+      </div>
+    </header>
+
+    <!-- Track Follow HUD / 前の軌跡をたどる HUD -->
+    <section class="fa-track-hud hidden" id="track-hud">
+      <div class="fa-track-hud-head">
+        <div class="fa-track-hud-name" id="hud-track-name">—</div>
+        <div class="fa-track-hud-actions">
+          <button type="button" class="fa-mini-btn" id="btn-reverse-track" title="進む向きを反転">⇄ 向き反転</button>
+          <button type="button" class="fa-mini-btn" id="btn-stop-track" title="軌跡案内を閉じる">✕</button>
+        </div>
+      </div>
+      <div class="fa-track-hud-metrics">
+        <div class="fa-metric">
+          <span class="fa-metric-label">進 / 残（道なり）</span>
+          <span class="fa-metric-val" id="hud-along-rem">—</span>
+        </div>
+        <div class="fa-metric">
+          <span class="fa-metric-label">軌跡から</span>
+          <span class="fa-metric-val" id="hud-off-track">—</span>
+        </div>
+      </div>
+      <div class="fa-track-hud-target hidden" id="hud-target-row">
+        <span id="hud-target-text">—</span>
+        <button type="button" class="fa-mini-btn" id="btn-clear-target">解除</button>
+      </div>
+      <div class="fa-track-alert hidden" id="hud-alert">⚠️ 軌跡から離れています</div>
+    </section>
+
+    <!-- Map Container (rotates cleanly in Heading-Up mode) / 地図コンテナ -->
+    <div class="fa-map-viewport">
+      <div id="map"></div>
+    </div>
+
+    <!-- Permanent GSI Attribution / 常時表示の地理院出典 -->
+    <div class="fa-gsi-bar">
+      出典：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院</a>（地理院タイル）
+    </div>
+
+    <!-- Floating Action Buttons (Right) / 右下操作ボタン -->
+    <div class="fa-fab-group">
+      <button type="button" class="fa-fab" id="btn-add-pin-here" title="現在地（または中心）にピンを追加">📍</button>
+      <button type="button" class="fa-fab" id="btn-heading-mode" title="追従 / ヘディングアップ切替">🧭</button>
+      <button type="button" class="fa-fab fa-fab-gps" id="btn-gps" title="現在地を表示・追従">◎</button>
+    </div>
+
+    <!-- Toast / トースト通知 -->
+    <div class="fa-toast hidden" id="toast"></div>
+
+    <!-- Bottom Sheet: Pin Create / Detail / ピン作成・詳細シート -->
+    <section class="fa-sheet hidden" id="pin-sheet">
+      <div class="fa-sheet-handle"></div>
+      <div class="fa-sheet-head">
+        <div class="fa-sheet-title" id="pin-sheet-title">📍 ピンを登録</div>
+        <button type="button" class="fa-close-btn" id="btn-close-pin-sheet">&times;</button>
+      </div>
+      <div class="fa-sheet-body">
+        <div class="fa-type-row" id="pin-type-row">
+          <button type="button" class="fa-type-btn active" data-type="shooting">📷 撮影</button>
+          <button type="button" class="fa-type-btn" data-type="bird">🐦 鳥</button>
+          <button type="button" class="fa-type-btn" data-type="parking">🅿️ 駐車</button>
+          <button type="button" class="fa-type-btn" data-type="trailhead">🥾 入口</button>
+          <button type="button" class="fa-type-btn" data-type="next_try">🎯 次狙う</button>
+        </div>
+
+        <div class="fa-photo-box">
+          <div class="fa-photo-preview hidden" id="pin-photo-wrap">
+            <img id="pin-photo-img" alt="添付写真" />
+            <button type="button" class="fa-mini-btn fa-photo-del" id="btn-remove-photo">写真を外す</button>
+          </div>
+          <div class="fa-photo-btns">
+            <label class="fa-btn fa-btn-sub">
+              📷 カメラで撮る
+              <input type="file" id="input-camera" accept="image/*" capture="environment" hidden />
+            </label>
+            <label class="fa-btn fa-btn-sub">
+              🖼️ 写真を選ぶ
+              <input type="file" id="input-gallery" accept="image/*" hidden />
+            </label>
+          </div>
+        </div>
+
+        <input type="text" class="fa-input" id="pin-title-input" placeholder="タイトル（空欄なら日時で自動命名）" />
+        <textarea class="fa-textarea" id="pin-memo-input" rows="2" placeholder="メモ（任意：風向き・時刻・鳴き声など）"></textarea>
+
+        <div class="fa-pin-coord" id="pin-coord-text">—</div>
+
+        <!-- Edit-mode move lock / 誤移動防止ロック -->
+        <div class="fa-pin-move-row hidden" id="pin-move-row">
+          <span class="fa-muted" id="pin-lock-status">🔒 位置は固定されています</span>
+          <button type="button" class="fa-btn fa-btn-sub" id="btn-toggle-move">位置を直す</button>
+        </div>
+
+        <!-- External Map Handoff & Track Target / 外の地図・軌跡目標 -->
+        <div class="fa-pin-handoff hidden" id="pin-handoff-row">
+          <a class="fa-btn fa-btn-nav" id="link-apple-maps" href="#" target="_blank" rel="noopener"> Apple マップで案内</a>
+          <a class="fa-btn fa-btn-nav" id="link-google-maps" href="#" target="_blank" rel="noopener">🗺️ Google マップで案内</a>
+        </div>
+
+        <div class="fa-pin-actions">
+          <button type="button" class="fa-btn fa-btn-primary" id="btn-save-pin">💾 保存</button>
+          <button type="button" class="fa-btn fa-btn-sub hidden" id="btn-target-pin">🎯 ここへ道なり案内</button>
+          <button type="button" class="fa-btn fa-btn-danger hidden" id="btn-delete-pin">🗑️ 削除</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Sheet: Pins List & Export / ピン一覧・書き出しシート -->
+    <section class="fa-sheet hidden" id="pins-sheet">
+      <div class="fa-sheet-handle"></div>
+      <div class="fa-sheet-head">
+        <div class="fa-sheet-title">📍 保存済みピン</div>
+        <button type="button" class="fa-close-btn" id="btn-close-pins-sheet">&times;</button>
+      </div>
+      <div class="fa-sheet-body">
+        <div class="fa-row-gap">
+          <button type="button" class="fa-btn fa-btn-sub" id="btn-export-gpx">📤 GPX で書き出し</button>
+          <button type="button" class="fa-btn fa-btn-sub" id="btn-export-json">📤 JSON で書き出し</button>
+          <label class="fa-btn fa-btn-sub">
+            📥 JSON 読込
+            <input type="file" id="input-import-json" accept=".json,application/json" hidden />
+          </label>
+        </div>
+        <div class="fa-hint">地図を長押し、または右下の 📍 ボタンでピンを追加できます。データは iPhone 内だけに保存されます。</div>
+        <div class="fa-list" id="pins-list"></div>
+      </div>
+    </section>
+
+    <!-- Bottom Sheet: GPX Tracks / 前の軌跡（GPX）シート -->
+    <section class="fa-sheet hidden" id="tracks-sheet">
+      <div class="fa-sheet-handle"></div>
+      <div class="fa-sheet-head">
+        <div class="fa-sheet-title">🥾 前の軌跡をたどる（GPX）</div>
+        <button type="button" class="fa-close-btn" id="btn-close-tracks-sheet">&times;</button>
+      </div>
+      <div class="fa-sheet-body">
+        <label class="fa-btn fa-btn-primary fa-btn-block">
+          📂 「ファイル」から GPX を開く
+          <input type="file" id="input-gpx" accept=".gpx,.xml,application/gpx+xml,text/xml" multiple hidden />
+        </label>
+        <div class="fa-setting-row">
+          <label for="alert-threshold-input">離れすぎアラート（m）</label>
+          <input type="number" class="fa-input fa-input-sm" id="alert-threshold-input" min="5" max="500" step="5" value="30" />
+        </div>
+        <div class="fa-list" id="tracks-list"></div>
+      </div>
+    </section>
+
+    <!-- Bottom Sheet: Offline Map Pre-Cache / 圏外の地図キャッシュシート -->
+    <section class="fa-sheet hidden" id="offline-sheet">
+      <div class="fa-sheet-handle"></div>
+      <div class="fa-sheet-head">
+        <div class="fa-sheet-title">📥 圏外の地図をためる</div>
+        <button type="button" class="fa-close-btn" id="btn-close-offline-sheet">&times;</button>
+      </div>
+      <div class="fa-sheet-body">
+        <div class="fa-hint">
+          家の Wi-Fi で今見えている地図範囲を保存しておくと、圏外でも表示できます（上限 <span id="cache-cap">1500</span> 枚・超えたら古い順に削除）。
+        </div>
+        <div class="fa-stat-box" id="cache-stats">保存済み：— 枚</div>
+
+        <div class="fa-setting-row">
+          <label for="cache-layer-select">地図の種類</label>
+          <select class="fa-input fa-input-md" id="cache-layer-select">
+            <option value="std">標準地図 (std)</option>
+            <option value="pale">淡色地図 (pale)</option>
+            <option value="seamlessphoto">空中写真 (seamlessphoto)</option>
+            <option value="hillshademap">陰影起伏図 (hillshademap)</option>
+          </select>
+        </div>
+
+        <div class="fa-setting-row">
+          <label for="cache-zmin">縮尺範囲（ズーム）</label>
+          <div class="fa-row-gap">
+            <input type="number" class="fa-input fa-input-sm" id="cache-zmin" min="10" max="17" value="13" />
+            <span>〜</span>
+            <input type="number" class="fa-input fa-input-sm" id="cache-zmax" min="10" max="17" value="15" />
+          </div>
+        </div>
+
+        <div class="fa-hint" id="cache-estimate">現在の画面範囲の枚数：—</div>
+
+        <div class="fa-progress-wrap hidden" id="cache-progress-wrap">
+          <div class="fa-progress-bar" id="cache-progress-bar"></div>
+        </div>
+
+        <div class="fa-row-gap">
+          <button type="button" class="fa-btn fa-btn-primary" id="btn-start-cache">📥 この範囲を保存</button>
+          <button type="button" class="fa-btn fa-btn-danger" id="btn-clear-cache">🗑️ すべて消す</button>
+        </div>
+        <div class="fa-hint">※ 事前キャッシュ機能は個人利用の検証用です。広く配布する場合は国土地理院へ測量法上の確認が必要です。</div>
+      </div>
+    </section>
+
+    <!-- Bottom Sheet: GSI Attribution / 地理院タイル出典シート -->
+    <section class="fa-sheet hidden" id="credit-sheet">
+      <div class="fa-sheet-handle"></div>
+      <div class="fa-sheet-head">
+        <div class="fa-sheet-title">ℹ️ 地理院タイルの出典・利用条件</div>
+        <button type="button" class="fa-close-btn" id="btn-close-credit-sheet">&times;</button>
+      </div>
+      <div class="fa-sheet-body">
+        <div class="fa-hint">
+          地図タイルは国土地理院サーバーから取得しています（リアルタイム表示は出典明示のみで申請不要）。<br /><br />
+          ・標準地図 (<code>std</code>) / 淡色地図 (<code>pale</code>)：基本測量成果<br />
+          ・空中写真 (<code>seamlessphoto</code>) / 陰影起伏図 (<code>hillshademap</code>)<br /><br />
+          低ズームの標準・淡色地図や一部写真タイルの追加出典は
+          <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル一覧（国土地理院）</a>
+          をご確認ください。<br /><br />
+          GPX・ポイント・写真はすべてお使いの端末内だけに保存され、外部サーバーへは送信されません。
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Tab Bar / 下部タブバー -->
+    <nav class="fa-tabbar">
+      <button type="button" class="fa-tab active" data-tab="map">🗺️<span>地図</span></button>
+      <button type="button" class="fa-tab" data-tab="pins">📍<span>ピン</span></button>
+      <button type="button" class="fa-tab" data-tab="tracks">🥾<span>軌跡</span></button>
+      <button type="button" class="fa-tab" data-tab="offline">📥<span>圏外</span></button>
+    </nav>
+  </div>
+
+  <script src="./vendor/leaflet.js"></script>
+  <script src="./js/db.js"></script>
+  <script src="./js/gpx.js"></script>
+  <script src="./js/tiles.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

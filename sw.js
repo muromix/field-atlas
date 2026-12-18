@@ -1,0 +1,83 @@
+/* Field Atlas Service Worker
+ * フィールドアトラス用 Service Worker（アプリ本体＋事前キャッシュ済み地理院タイルのオフライン配信）
+ */
+
+const SHELL_CACHE = "field-atlas-shell-v1";
+const TILE_CACHE = "field-atlas-gsi-tiles-v1";
+
+const SHELL_ASSETS = [
+  "./",
+  "./index.html",
+  "./manifest.webmanifest",
+  "./vendor/leaflet.css",
+  "./vendor/leaflet.js",
+  "./css/app.css",
+  "./js/db.js",
+  "./js/gpx.js",
+  "./js/tiles.js",
+  "./js/app.js",
+  "./assets/icon-192.png",
+  "./assets/icon-512.png",
+  "./assets/apple-touch-icon.png",
+  "./assets/shima_enaga.svg",
+];
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches
+      .open(SHELL_CACHE)
+      .then((cache) => cache.addAll(SHELL_ASSETS))
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith("field-atlas-shell-") && k !== SHELL_CACHE)
+            .map((k) => caches.delete(k))
+        )
+      )
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+
+  const url = new URL(req.url);
+
+  // GSI map tiles: serve from pre-cached TILE_CACHE first, then network
+  // 地理院タイル：事前キャッシュにあれば即返却（圏外対応）、なければネットワークから取得
+  if (url.hostname === "cyberjapandata.gsi.go.jp") {
+    event.respondWith(
+      caches.open(TILE_CACHE).then(async (cache) => {
+        const hit = await cache.match(req);
+        if (hit) return hit;
+        return fetch(req);
+      })
+    );
+    return;
+  }
+
+  // Same-origin app shell: cache-first with network fallback
+  // 同一オリジンのアプリ本体：キャッシュ優先で圏外起動を保証
+  if (url.origin === self.location.origin) {
+    event.respondWith(
+      caches.match(req, { ignoreSearch: true }).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).catch(() => {
+          if (req.mode === "navigate") {
+            return caches.match("./index.html");
+          }
+          return new Response("", { status: 503, statusText: "Offline" });
+        });
+      })
+    );
+  }
+});

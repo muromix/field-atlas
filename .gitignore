@@ -1,0 +1,12 @@
+# OS & Editor / OS・エディタ
+.DS_Store
+Thumbs.db
+*.swp
+
+# Never commit personal field data / 個人の位置情報・軌跡・写真は絶対にコミットしない
+*.gpx
+*.kml
+*.geojson
+data/
+photos/
+thumbs/

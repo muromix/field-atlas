@@ -1,0 +1,672 @@
+/* Field Atlas Browser Edition Stylesheet
+ * ブラウザ版現地ガイド用スタイル（iPhone Safari・ホーム画面追加・ヘディングアップ対応）
+ */
+
+:root {
+  --bg: #0f1419;
+  --panel: rgba(18, 25, 33, 0.94);
+  --card: #1a232d;
+  --border: #2c3a47;
+  --text: #eef3f8;
+  --muted: #9aa9b8;
+  --accent: #38bdf8;
+  --accent-strong: #0284c7;
+  --ok: #22c55e;
+  --warn: #f59e0b;
+  --danger: #ef4444;
+  --tabbar-h: 58px;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", "Segoe UI", sans-serif;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.fa-shell {
+  position: relative;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+/* Map Viewport & Heading-Up Rotation / 地図表示枠とヘディングアップ回転 */
+.fa-map-viewport {
+  position: absolute;
+  inset: 0;
+  bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px));
+  overflow: hidden;
+  z-index: 1;
+}
+
+#map {
+  width: 100%;
+  height: 100%;
+  transition: transform 0.18s linear;
+  transform-origin: center center;
+}
+
+.fa-map-viewport.heading-up #map {
+  /* Oversize slightly during rotation so corners never show blank gaps */
+  width: 142vmax;
+  height: 142vmax;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  margin-left: -71vmax;
+  margin-top: -71vmax;
+}
+
+/* Top Bar / 上部バー */
+.fa-topbar {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top, 10px));
+  left: 10px;
+  right: 10px;
+  z-index: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.38);
+}
+
+.fa-brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fa-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.fa-dot.offline {
+  background: var(--warn);
+}
+
+.fa-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.fa-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.16);
+  color: var(--ok);
+  border: 1px solid rgba(34, 197, 94, 0.35);
+}
+
+.fa-pill.offline {
+  background: rgba(245, 158, 11, 0.18);
+  color: var(--warn);
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.fa-top-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.fa-chip-btn {
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fa-chip-btn.active {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Track Follow HUD / 前の軌跡をたどる HUD */
+.fa-track-hud {
+  position: absolute;
+  top: calc(max(10px, env(safe-area-inset-top, 10px)) + 52px);
+  left: 10px;
+  right: 10px;
+  z-index: 680;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.fa-track-hud.off-track {
+  border-color: var(--danger);
+  background: rgba(69, 10, 10, 0.92);
+}
+
+.fa-track-hud-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.fa-track-hud-name {
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fa-track-hud-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fa-mini-btn {
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.fa-track-hud-metrics {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.fa-metric {
+  display: flex;
+  flex-direction: column;
+}
+
+.fa-metric-label {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.fa-metric-val {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.fa-track-hud-target {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.fa-track-alert {
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fecaca;
+}
+
+/* Permanent GSI Attribution / 常時出典表示 */
+.fa-gsi-bar {
+  position: absolute;
+  left: 8px;
+  bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 8px);
+  z-index: 650;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(15, 20, 25, 0.78);
+  border: 1px solid rgba(44, 58, 71, 0.8);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.fa-gsi-bar a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+/* Floating Action Buttons / 右下ボタン */
+.fa-fab-group {
+  position: absolute;
+  right: 12px;
+  bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 14px);
+  z-index: 660;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fa-fab {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 19px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+.fa-fab.active {
+  background: var(--accent-strong);
+  border-color: var(--accent);
+}
+
+.fa-fab-gps {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+/* Toast / トースト */
+.fa-toast {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 70px);
+  transform: translateX(-50%);
+  z-index: 900;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(15, 20, 25, 0.94);
+  border: 1px solid var(--accent);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  max-width: 90vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Bottom Sheets / ボトムシート */
+.fa-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px));
+  z-index: 750;
+  max-height: 74dvh;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  border-radius: 16px 16px 0 0;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.55);
+}
+
+.fa-sheet-handle {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  margin: 8px auto 4px;
+}
+
+.fa-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 14px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fa-sheet-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.fa-close-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.fa-sheet-body {
+  padding: 12px 14px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Form Elements / 入力・ボタン */
+.fa-type-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fa-type-btn {
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.fa-type-btn.active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.fa-photo-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fa-photo-preview {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  max-height: 180px;
+}
+
+.fa-photo-preview img {
+  width: 100%;
+  max-height: 180px;
+  object-fit: cover;
+  display: block;
+}
+
+.fa-photo-del {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: rgba(15, 20, 25, 0.85);
+}
+
+.fa-photo-btns,
+.fa-row-gap,
+.fa-pin-handoff,
+.fa-pin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fa-btn {
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.fa-btn-block {
+  width: 100%;
+}
+
+.fa-btn-primary {
+  background: var(--accent-strong);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.fa-btn-sub {
+  background: var(--card);
+}
+
+.fa-btn-nav {
+  background: rgba(22, 163, 74, 0.18);
+  border-color: rgba(34, 197, 94, 0.45);
+  color: #bbf7d0;
+  flex: 1;
+}
+
+.fa-btn-danger {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fecaca;
+}
+
+.fa-input,
+.fa-textarea {
+  width: 100%;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  padding: 9px 11px;
+  font-size: 14px;
+  font-family: inherit;
+}
+
+.fa-input-sm {
+  width: 72px;
+  text-align: center;
+  padding: 6px 8px;
+}
+
+.fa-input-md {
+  width: auto;
+  min-width: 170px;
+  padding: 6px 8px;
+}
+
+.fa-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.fa-pin-coord,
+.fa-hint,
+.fa-muted {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.fa-hint a {
+  color: var(--accent);
+}
+
+.fa-pin-move-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+
+.fa-stat-box {
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.fa-progress-wrap {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--card);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.fa-progress-bar {
+  width: 0%;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.15s ease;
+}
+
+/* Lists / 一覧 */
+.fa-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fa-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.fa-list-item.active {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.fa-list-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.fa-list-title {
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fa-list-sub {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+/* Bottom Tab Bar / 下部タブバー */
+.fa-tabbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  z-index: 800;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.fa-tab {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.fa-tab span {
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.fa-tab.active {
+  color: var(--accent);
+}
+
+/* Custom Leaflet Markers / 地図マーカー */
+.fa-gps-arrow {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fa-gps-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #38bdf8;
+  border: 2.5px solid #fff;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.9);
+}
+
+.fa-pin-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  border: 2px solid #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+.fa-pin-badge.moving {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.4);
+}

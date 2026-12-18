@@ -1,0 +1,1059 @@
+/* Field Atlas Browser Edition Main Controller
+ * ブラウザ版現地ガイド メイン制御（現在地・方角・写真ピン・GPX軌跡追従・外部地図・圏外キャッシュ）
+ */
+
+(() => {
+  "use strict";
+
+  const PIN_META = {
+    shooting:  { label: "撮影",   icon: "📷", color: "#0284c7" },
+    bird:      { label: "鳥",     icon: "🐦", color: "#16a34a" },
+    parking:   { label: "駐車",   icon: "🅿️", color: "#6366f1" },
+    trailhead: { label: "入口",   icon: "🥾", color: "#d97706" },
+    next_try:  { label: "次狙う", icon: "🎯", color: "#db2777" },
+  };
+
+  const TRACK_COLORS = ["#38bdf8", "#f97316", "#a855f7", "#10b981", "#eab308"];
+
+  const state = {
+    map: null,
+    baseLayers: {},
+    activeLayerKey: "std",
+
+    // Location & heading / 現在地・方角
+    gpsWatchId: null,
+    gpsLatLon: null,
+    gpsAccuracy: null,
+    gpsMarker: null,
+    gpsCircle: null,
+    compassEnabled: false,
+    headingDeg: null,
+    navMode: "free", // "free" | "follow" | "heading_up"
+
+    // Pins / ピン
+    pins: [],
+    pinMarkers: new Map(),
+    editingPinId: null,
+    draftLatLon: null,
+    draftPhotoDataUrl: null,
+    moveUnlocked: false,
+
+    // Tracks / 軌跡
+    tracks: [],
+    trackLayers: new Map(),
+    activeTrackId: null,
+    targetPinId: null,
+    alertThresholdM: 30,
+
+    // Offline cache / 圏外キャッシュ
+    cachingAbort: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function showToast(msg, ms = 2800) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.add("hidden"), ms);
+  }
+
+  function uid(prefix = "id") {
+    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  function formatAutoTitle(pinType) {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const stamp = `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const label = (PIN_META[pinType] || PIN_META.shooting).label;
+    return `${stamp} ${label}`;
+  }
+
+  function closeAllSheets() {
+    document.querySelectorAll(".fa-sheet").forEach((s) => s.classList.add("hidden"));
+  }
+
+  function setActiveTab(tabName) {
+    document.querySelectorAll(".fa-tab").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.tab === tabName);
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Network & Service Worker / 通信状態 & Service Worker 登録
+  // ------------------------------------------------------------------
+  function updateNetStatus() {
+    const online = navigator.onLine;
+    $("net-dot").classList.toggle("offline", !online);
+    $("net-pill").classList.toggle("offline", !online);
+    $("net-pill").textContent = online ? "ONLINE" : "圏外";
+  }
+
+  function registerSW() {
+    if (!("serviceWorker" in navigator)) return;
+    navigator.serviceWorker
+      .register("./sw.js")
+      .then((reg) => {
+        reg.addEventListener("updatefound", () => {
+          const nw = reg.installing;
+          if (!nw) return;
+          nw.addEventListener("statechange", () => {
+            if (nw.state === "installed" && navigator.serviceWorker.controller) {
+              showToast("新しい版があります（再読込で反映）", 4000);
+            }
+          });
+        });
+      })
+      .catch(() => {
+        // Ignore SW errors on unsupported local contexts / 非対応環境では無視
+      });
+  }
+
+  // ------------------------------------------------------------------
+  // Map Init (4 GSI Layers) / 地理院地図 4種初期化
+  // ------------------------------------------------------------------
+  function initMap() {
+    const { LAYERS } = window.FieldAtlasTiles;
+    const gsiAttr = '&copy; <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院</a>';
+
+    for (const [key, cfg] of Object.entries(LAYERS)) {
+      state.baseLayers[key] = L.tileLayer(cfg.url, {
+        attribution: gsiAttr,
+        maxZoom: cfg.maxZoom,
+        maxNativeZoom: cfg.maxNativeZoom,
+        crossOrigin: true,
+      });
+    }
+
+    state.map = L.map("map", {
+      center: [43.0642, 141.3469],
+      zoom: 10,
+      layers: [state.baseLayers.std],
+      zoomControl: false,
+      attributionControl: false, // Permanent attribution is rendered in .fa-gsi-bar
+    });
+
+    const layerMap = {};
+    for (const [key, cfg] of Object.entries(LAYERS)) {
+      layerMap[cfg.label] = state.baseLayers[key];
+    }
+    L.control.layers(layerMap, {}, { position: "topright" }).addTo(state.map);
+    L.control.scale({ imperial: false, position: "bottomleft" }).addTo(state.map);
+
+    state.map.on("baselayerchange", (e) => {
+      for (const [key, layer] of Object.entries(state.baseLayers)) {
+        if (layer === e.layer) {
+          state.activeLayerKey = key;
+          const sel = $("cache-layer-select");
+          if (sel) sel.value = key;
+          break;
+        }
+      }
+    });
+
+    // Save last viewport / 最後の表示位置を端末内に保存
+    state.map.on("moveend", () => {
+      const c = state.map.getCenter();
+      window.FieldAtlasDB.setSetting("lastView", {
+        lat: c.lat,
+        lon: c.lng,
+        zoom: state.map.getZoom(),
+      }).catch(() => {});
+    });
+
+    // Long-press (contextmenu) on map to add pin / 地図長押しでピン追加
+    state.map.on("contextmenu", (e) => {
+      openNewPinSheet(e.latlng.lat, e.latlng.lng);
+    });
+
+    // Break follow mode on manual drag / 手動ドラッグ時は追従を解除
+    state.map.on("dragstart", () => {
+      if (state.navMode !== "free") {
+        setNavMode("free");
+      }
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Geolocation & Heading Compass / 現在地・方角・ヘディングアップ
+  // ------------------------------------------------------------------
+  function buildGpsIcon() {
+    const h = state.headingDeg;
+    const cone =
+      h != null
+        ? `<svg width="28" height="28" viewBox="0 0 28 28" style="transform: rotate(${h}deg); transform-origin: 14px 14px;">
+             <polygon points="14,1 20,12 14,9 8,12" fill="#38bdf8" opacity="0.92"/>
+             <circle cx="14" cy="14" r="6" fill="#38bdf8" stroke="#ffffff" stroke-width="2.2"/>
+           </svg>`
+        : `<div class="fa-gps-dot"></div>`;
+    return L.divIcon({
+      className: "fa-gps-arrow",
+      html: cone,
+      iconSize: [28, 28],
+      iconAnchor: [14, 14],
+    });
+  }
+
+  function updateGpsMarker() {
+    if (!state.gpsLatLon) return;
+    const ll = [state.gpsLatLon.lat, state.gpsLatLon.lon];
+    if (!state.gpsMarker) {
+      state.gpsMarker = L.marker(ll, { icon: buildGpsIcon(), zIndexOffset: 1000 }).addTo(state.map);
+      state.gpsCircle = L.circle(ll, {
+        radius: state.gpsAccuracy || 15,
+        color: "#38bdf8",
+        fillColor: "#38bdf8",
+        fillOpacity: 0.14,
+        weight: 1,
+      }).addTo(state.map);
+    } else {
+      state.gpsMarker.setLatLng(ll);
+      state.gpsMarker.setIcon(buildGpsIcon());
+      state.gpsCircle.setLatLng(ll);
+      if (state.gpsAccuracy) state.gpsCircle.setRadius(state.gpsAccuracy);
+    }
+  }
+
+  function startGpsWatch(centerNow = false) {
+    if (!("geolocation" in navigator)) {
+      showToast("このブラウザは位置情報に未対応です");
+      return;
+    }
+    if (state.gpsWatchId != null) {
+      if (centerNow && state.gpsLatLon) {
+        state.map.setView([state.gpsLatLon.lat, state.gpsLatLon.lon], Math.max(state.map.getZoom(), 15));
+      }
+      return;
+    }
+
+    state.gpsWatchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const { latitude, longitude, accuracy, heading } = pos.coords;
+        state.gpsLatLon = { lat: latitude, lon: longitude };
+        state.gpsAccuracy = accuracy;
+        if (!state.compassEnabled && Number.isFinite(heading)) {
+          state.headingDeg = heading;
+        }
+        updateGpsMarker();
+        updateTrackHud();
+
+        if (state.navMode === "follow" || state.navMode === "heading_up") {
+          state.map.setView([latitude, longitude], state.map.getZoom(), { animate: true });
+        } else if (centerNow) {
+          centerNow = false;
+          state.map.setView([latitude, longitude], Math.max(state.map.getZoom(), 15));
+        }
+      },
+      (err) => {
+        if (err.code === 1) {
+          showToast("位置情報の許可が必要です（https・設定を確認）");
+        } else {
+          showToast("現在地を取得できませんでした");
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+    );
+  }
+
+  function handleOrientation(e) {
+    let heading = null;
+    if (typeof e.webkitCompassHeading === "number" && !Number.isNaN(e.webkitCompassHeading)) {
+      heading = e.webkitCompassHeading;
+    } else if (typeof e.alpha === "number" && !Number.isNaN(e.alpha)) {
+      heading = (360 - e.alpha) % 360;
+    }
+    if (heading == null) return;
+
+    state.headingDeg = Math.round(heading);
+    const btn = $("btn-compass");
+    btn.classList.add("active");
+    btn.textContent = `🧭 ${window.FieldAtlasGPX.bearingLabel(state.headingDeg)} ${state.headingDeg}°`;
+
+    updateGpsMarker();
+    applyMapRotation();
+  }
+
+  async function enableCompass() {
+    if (state.compassEnabled) {
+      showToast("方角センサーは有効です");
+      return;
+    }
+    try {
+      if (
+        typeof DeviceOrientationEvent !== "undefined" &&
+        typeof DeviceOrientationEvent.requestPermission === "function"
+      ) {
+        const res = await DeviceOrientationEvent.requestPermission();
+        if (res !== "granted") {
+          showToast("方角の許可が拒否されました");
+          return;
+        }
+      }
+      if ("ondeviceorientationabsolute" in window) {
+        window.addEventListener("deviceorientationabsolute", handleOrientation, true);
+      } else {
+        window.addEventListener("deviceorientation", handleOrientation, true);
+      }
+      state.compassEnabled = true;
+      $("btn-compass").classList.add("active");
+      $("btn-compass").textContent = "🧭 方角ON";
+      showToast("方角センサーを有効にしました");
+    } catch {
+      showToast("この端末では方角センサーを利用できません");
+    }
+  }
+
+  function applyMapRotation() {
+    const vp = document.querySelector(".fa-map-viewport");
+    const mapEl = $("map");
+    if (state.navMode === "heading_up" && state.headingDeg != null) {
+      vp.classList.add("heading-up");
+      mapEl.style.transform = `rotate(${-state.headingDeg}deg)`;
+    } else {
+      vp.classList.remove("heading-up");
+      mapEl.style.transform = "";
+    }
+  }
+
+  function setNavMode(mode) {
+    state.navMode = mode;
+    const btnH = $("btn-heading-mode");
+    const btnG = $("btn-gps");
+
+    btnH.classList.toggle("active", mode === "heading_up");
+    btnG.classList.toggle("active", mode === "follow" || mode === "heading_up");
+
+    if (mode === "heading_up") {
+      if (!state.compassEnabled) enableCompass();
+      startGpsWatch(true);
+      showToast("ヘディングアップ（進行方向を上）");
+    } else if (mode === "follow") {
+      startGpsWatch(true);
+      showToast("現在地を追従");
+    }
+    applyMapRotation();
+    // Refresh Leaflet size when toggling oversized viewport / 回転枠の切替時にサイズ再計算
+    setTimeout(() => state.map.invalidateSize(), 60);
+  }
+
+  // ------------------------------------------------------------------
+  // Photo Pins (5 types, camera/library, drag lock) / 写真付きピン
+  // ------------------------------------------------------------------
+  function createPinMarker(pin) {
+    const meta = PIN_META[pin.pinType] || PIN_META.shooting;
+    const icon = L.divIcon({
+      className: "",
+      html: `<div class="fa-pin-badge" style="background:${meta.color}">${meta.icon}</div>`,
+      iconSize: [30, 30],
+      iconAnchor: [15, 15],
+    });
+    const marker = L.marker([pin.lat, pin.lon], {
+      icon,
+      draggable: false,
+    }).addTo(state.map);
+
+    marker.on("click", () => openEditPinSheet(pin.id));
+    marker.on("dragend", async () => {
+      const ll = marker.getLatLng();
+      pin.lat = ll.lat;
+      pin.lon = ll.lng;
+      await window.FieldAtlasDB.savePin(pin);
+      $("pin-coord-text").textContent = `${pin.lat.toFixed(6)}, ${pin.lon.toFixed(6)}`;
+      updateTrackHud();
+      showToast("ピンの位置を更新しました");
+    });
+
+    state.pinMarkers.set(pin.id, marker);
+  }
+
+  function renderAllPins() {
+    for (const m of state.pinMarkers.values()) {
+      state.map.removeLayer(m);
+    }
+    state.pinMarkers.clear();
+    for (const pin of state.pins) {
+      createPinMarker(pin);
+    }
+    renderPinsList();
+  }
+
+  function renderPinsList() {
+    const list = $("pins-list");
+    if (state.pins.length === 0) {
+      list.innerHTML = `<div class="fa-hint">保存されたピンはまだありません。</div>`;
+      return;
+    }
+    const sorted = state.pins.slice().sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+    list.innerHTML = sorted
+      .map((p) => {
+        const meta = PIN_META[p.pinType] || PIN_META.shooting;
+        const photoBadge = p.photoDataUrl ? " 📷" : "";
+        return `
+          <div class="fa-list-item" data-pin-id="${p.id}">
+            <div class="fa-list-main">
+              <div class="fa-list-title">${meta.icon} ${escapeHtml(p.title)}${photoBadge}</div>
+              <div class="fa-list-sub">${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}${p.memo ? " ・ " + escapeHtml(p.memo) : ""}</div>
+            </div>
+            <button type="button" class="fa-mini-btn">開く</button>
+          </div>
+        `;
+      })
+      .join("");
+
+    list.querySelectorAll(".fa-list-item").forEach((row) => {
+      row.addEventListener("click", () => {
+        const pin = state.pins.find((x) => x.id === row.dataset.pinId);
+        if (!pin) return;
+        state.map.setView([pin.lat, pin.lon], Math.max(state.map.getZoom(), 15));
+        openEditPinSheet(pin.id);
+      });
+    });
+  }
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function setPinTypeUI(type) {
+    document.querySelectorAll("#pin-type-row .fa-type-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.type === type);
+    });
+  }
+
+  function getSelectedPinType() {
+    const active = document.querySelector("#pin-type-row .fa-type-btn.active");
+    return active ? active.dataset.type : "shooting";
+  }
+
+  function setDraftPhoto(dataUrl) {
+    state.draftPhotoDataUrl = dataUrl || null;
+    if (dataUrl) {
+      $("pin-photo-img").src = dataUrl;
+      $("pin-photo-wrap").classList.remove("hidden");
+    } else {
+      $("pin-photo-img").src = "";
+      $("pin-photo-wrap").classList.add("hidden");
+    }
+  }
+
+  function openNewPinSheet(lat, lon) {
+    closeAllSheets();
+    state.editingPinId = null;
+    state.draftLatLon = { lat, lon };
+    state.moveUnlocked = false;
+
+    $("pin-sheet-title").textContent = "📍 新しいピンを登録";
+    setPinTypeUI("shooting");
+    setDraftPhoto(null);
+    $("pin-title-input").value = "";
+    $("pin-memo-input").value = "";
+    $("pin-coord-text").textContent = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+
+    $("pin-move-row").classList.add("hidden");
+    $("pin-handoff-row").classList.add("hidden");
+    $("btn-target-pin").classList.add("hidden");
+    $("btn-delete-pin").classList.add("hidden");
+    $("pin-sheet").classList.remove("hidden");
+  }
+
+  function openEditPinSheet(pinId) {
+    const pin = state.pins.find((p) => p.id === pinId);
+    if (!pin) return;
+    closeAllSheets();
+
+    state.editingPinId = pin.id;
+    state.draftLatLon = { lat: pin.lat, lon: pin.lon };
+    state.moveUnlocked = false;
+
+    // Lock all markers first / まず全ピンをロック
+    for (const [id, m] of state.pinMarkers.entries()) {
+      m.dragging?.disable();
+      m.getElement()?.querySelector(".fa-pin-badge")?.classList.remove("moving");
+    }
+
+    $("pin-sheet-title").textContent = "📍 ピンの詳細";
+    setPinTypeUI(pin.pinType || "shooting");
+    setDraftPhoto(pin.photoDataUrl || null);
+    $("pin-title-input").value = pin.title || "";
+    $("pin-memo-input").value = pin.memo || "";
+    $("pin-coord-text").textContent = `${pin.lat.toFixed(6)}, ${pin.lon.toFixed(6)}`;
+
+    $("pin-move-row").classList.remove("hidden");
+    $("pin-lock-status").textContent = "🔒 位置は固定されています";
+    $("btn-toggle-move").textContent = "位置を直す";
+
+    // External map handoff links / Apple・Google マップへの受け渡し
+    $("link-apple-maps").href = `https://maps.apple.com/?daddr=${pin.lat.toFixed(6)},${pin.lon.toFixed(6)}&dirflg=d`;
+    $("link-google-maps").href = `https://www.google.com/maps/dir/?api=1&destination=${pin.lat.toFixed(6)},${pin.lon.toFixed(6)}`;
+    $("pin-handoff-row").classList.remove("hidden");
+
+    $("btn-target-pin").classList.toggle("hidden", !state.activeTrackId);
+    $("btn-delete-pin").classList.remove("hidden");
+    $("pin-sheet").classList.remove("hidden");
+  }
+
+  function togglePinMoveLock() {
+    if (!state.editingPinId) return;
+    const marker = state.pinMarkers.get(state.editingPinId);
+    if (!marker) return;
+
+    state.moveUnlocked = !state.moveUnlocked;
+    const badge = marker.getElement()?.querySelector(".fa-pin-badge");
+
+    if (state.moveUnlocked) {
+      marker.dragging.enable();
+      badge?.classList.add("moving");
+      $("pin-lock-status").textContent = "🔓 ドラッグで位置を直せます";
+      $("btn-toggle-move").textContent = "位置を固定する";
+      showToast("ピンをドラッグして位置を直せます");
+    } else {
+      marker.dragging.disable();
+      badge?.classList.remove("moving");
+      $("pin-lock-status").textContent = "🔒 位置は固定されています";
+      $("btn-toggle-move").textContent = "位置を直す";
+    }
+  }
+
+  async function saveCurrentPin() {
+    const pinType = getSelectedPinType();
+    const rawTitle = $("pin-title-input").value.trim();
+    const title = rawTitle || formatAutoTitle(pinType);
+    const memo = $("pin-memo-input").value.trim();
+
+    if (state.editingPinId) {
+      const pin = state.pins.find((p) => p.id === state.editingPinId);
+      if (!pin) return;
+      pin.pinType = pinType;
+      pin.title = title;
+      pin.memo = memo;
+      pin.photoDataUrl = state.draftPhotoDataUrl;
+      await window.FieldAtlasDB.savePin(pin);
+      renderAllPins();
+      closeAllSheets();
+      showToast("ピンを更新しました");
+    } else {
+      const pin = {
+        id: uid("pin"),
+        pinType,
+        title,
+        memo,
+        lat: state.draftLatLon.lat,
+        lon: state.draftLatLon.lon,
+        photoDataUrl: state.draftPhotoDataUrl,
+        createdAt: new Date().toISOString(),
+      };
+      state.pins.push(pin);
+      await window.FieldAtlasDB.savePin(pin);
+      renderAllPins();
+      closeAllSheets();
+      showToast("ピンを保存しました");
+    }
+  }
+
+  async function deleteCurrentPin() {
+    if (!state.editingPinId) return;
+    const id = state.editingPinId;
+    state.pins = state.pins.filter((p) => p.id !== id);
+    if (state.targetPinId === id) {
+      state.targetPinId = null;
+      updateTrackHud();
+    }
+    await window.FieldAtlasDB.deletePin(id);
+    renderAllPins();
+    closeAllSheets();
+    showToast("ピンを削除しました");
+  }
+
+  function compressImageFile(file, maxDim = 1200, quality = 0.82) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(reader.error);
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("画像を読み込めませんでした"));
+        img.onload = () => {
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDim || h > maxDim) {
+            const scale = maxDim / Math.max(w, h);
+            w = Math.round(w * scale);
+            h = Math.round(h * scale);
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL("image/jpeg", quality));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function handlePhotoSelected(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageFile(file);
+      setDraftPhoto(dataUrl);
+    } catch (err) {
+      showToast(err.message || "写真の読み込みに失敗しました");
+    }
+  }
+
+  function downloadText(filename, text, mime = "application/octet-stream") {
+    const blob = new Blob([text], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // ------------------------------------------------------------------
+  // GPX Track Following / 前の軌跡をたどる
+  // ------------------------------------------------------------------
+  function renderTracksOnMap() {
+    for (const layer of state.trackLayers.values()) {
+      state.map.removeLayer(layer);
+    }
+    state.trackLayers.clear();
+
+    state.tracks.forEach((t, idx) => {
+      if (!t.points || t.points.length < 2) return;
+      const isActive = t.id === state.activeTrackId;
+      const color = isActive ? "#38bdf8" : TRACK_COLORS[idx % TRACK_COLORS.length];
+      const poly = L.polyline(
+        t.points.map((p) => [p.lat, p.lon]),
+        {
+          color,
+          weight: isActive ? 5 : 3,
+          opacity: isActive ? 0.95 : 0.6,
+        }
+      ).addTo(state.map);
+      poly.on("click", () => selectActiveTrack(t.id));
+      state.trackLayers.set(t.id, poly);
+    });
+  }
+
+  function renderTracksList() {
+    const list = $("tracks-list");
+    if (state.tracks.length === 0) {
+      list.innerHTML = `<div class="fa-hint">読み込まれた GPX 軌跡はまだありません。Apple Watch や他アプリで書き出した <code>.gpx</code> を選んでください。</div>`;
+      return;
+    }
+    list.innerHTML = state.tracks
+      .map((t) => {
+        const active = t.id === state.activeTrackId ? "active" : "";
+        return `
+          <div class="fa-list-item ${active}" data-track-id="${t.id}">
+            <div class="fa-list-main">
+              <div class="fa-list-title">🥾 ${escapeHtml(t.name)}</div>
+              <div class="fa-list-sub">${window.FieldAtlasGPX.formatDist(t.totalDistM)} ・ ${t.points.length} 点</div>
+            </div>
+            <button type="button" class="fa-mini-btn fa-track-del" data-del-id="${t.id}">削除</button>
+          </div>
+        `;
+      })
+      .join("");
+
+    list.querySelectorAll(".fa-list-item").forEach((row) => {
+      row.addEventListener("click", (e) => {
+        if (e.target.closest(".fa-track-del")) return;
+        selectActiveTrack(row.dataset.trackId, true);
+        closeAllSheets();
+        setActiveTab("map");
+      });
+    });
+
+    list.querySelectorAll(".fa-track-del").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const id = btn.dataset.delId;
+        state.tracks = state.tracks.filter((t) => t.id !== id);
+        if (state.activeTrackId === id) {
+          state.activeTrackId = null;
+          state.targetPinId = null;
+        }
+        await window.FieldAtlasDB.deleteTrack(id);
+        renderTracksOnMap();
+        renderTracksList();
+        updateTrackHud();
+      });
+    });
+  }
+
+  function selectActiveTrack(trackId, fit = false) {
+    state.activeTrackId = trackId;
+    renderTracksOnMap();
+    renderTracksList();
+    updateTrackHud();
+
+    if (fit) {
+      const layer = state.trackLayers.get(trackId);
+      if (layer) state.map.fitBounds(layer.getBounds(), { padding: [36, 36] });
+    }
+  }
+
+  function updateTrackHud() {
+    const hud = $("track-hud");
+    const track = state.tracks.find((t) => t.id === state.activeTrackId);
+    if (!track || !track.points || track.points.length === 0) {
+      hud.classList.add("hidden");
+      return;
+    }
+
+    hud.classList.remove("hidden");
+    $("hud-track-name").textContent = `${track.reversed ? "⇄ [逆] " : ""}${track.name}`;
+
+    const { formatDist, projectOntoTrack } = window.FieldAtlasGPX;
+
+    if (!state.gpsLatLon) {
+      $("hud-along-rem").textContent = `総距離 ${formatDist(track.totalDistM)}`;
+      $("hud-off-track").textContent = "現在地待ち (◎)";
+      hud.classList.remove("off-track");
+      $("hud-alert").classList.add("hidden");
+    } else {
+      const proj = projectOntoTrack(
+        state.gpsLatLon.lat,
+        state.gpsLatLon.lon,
+        track.points,
+        !!track.reversed
+      );
+      $("hud-along-rem").textContent = `${formatDist(proj.alongM)} / 残 ${formatDist(proj.remainingM)}`;
+      $("hud-off-track").textContent = `${Math.round(proj.offTrackM)} m`;
+
+      const isOff = proj.offTrackM > state.alertThresholdM;
+      hud.classList.toggle("off-track", isOff);
+      $("hud-alert").classList.toggle("hidden", !isOff);
+      if (isOff) {
+        $("hud-alert").textContent = `⚠️ 軌跡から ${Math.round(proj.offTrackM)} m 離れています（基準 ${state.alertThresholdM} m）`;
+      }
+
+      // Remaining along-track distance to target pin / 目的ピンまでの道なり残り距離
+      const targetPin = state.pins.find((p) => p.id === state.targetPinId);
+      if (targetPin) {
+        const pinProj = projectOntoTrack(targetPin.lat, targetPin.lon, track.points, !!track.reversed);
+        const diff = Math.abs(pinProj.alongM - proj.alongM);
+        $("hud-target-text").textContent = `🎯 ${targetPin.title} まで 道なり約 ${formatDist(diff)}`;
+        $("hud-target-row").classList.remove("hidden");
+      } else {
+        $("hud-target-row").classList.add("hidden");
+      }
+    }
+  }
+
+  async function handleGpxFiles(e) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (files.length === 0) return;
+
+    let added = 0;
+    for (const file of files) {
+      try {
+        const text = await file.text();
+        const parsed = window.FieldAtlasGPX.parseGpx(text, file.name);
+        if (parsed.points.length > 0) {
+          const track = {
+            id: uid("trk"),
+            name: parsed.name,
+            fileName: parsed.fileName,
+            points: parsed.points,
+            totalDistM: parsed.totalDistM,
+            reversed: false,
+            addedAt: new Date().toISOString(),
+          };
+          state.tracks.push(track);
+          await window.FieldAtlasDB.saveTrack(track);
+          state.activeTrackId = track.id;
+          added++;
+        }
+        if (parsed.waypoints.length > 0) {
+          for (const w of parsed.waypoints) {
+            const pin = {
+              id: uid("pin"),
+              pinType: PIN_META[w.type] ? w.type : "shooting",
+              title: w.name || formatAutoTitle("shooting"),
+              memo: w.desc || "",
+              lat: w.lat,
+              lon: w.lon,
+              photoDataUrl: null,
+              createdAt: new Date().toISOString(),
+            };
+            state.pins.push(pin);
+            await window.FieldAtlasDB.savePin(pin);
+          }
+          renderAllPins();
+        }
+      } catch (err) {
+        showToast(`${file.name}: ${err.message}`);
+      }
+    }
+
+    if (added > 0) {
+      renderTracksOnMap();
+      renderTracksList();
+      selectActiveTrack(state.activeTrackId, true);
+      closeAllSheets();
+      setActiveTab("map");
+      showToast(`GPX 軌跡を ${added} 件読み込みました`);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Offline Pre-Cache Sheet / 圏外地図の事前キャッシュ
+  // ------------------------------------------------------------------
+  async function refreshCacheUI() {
+    const { getCacheStats, enumerateTiles, MAX_BATCH_TILES } = window.FieldAtlasTiles;
+    const stats = await getCacheStats();
+    $("cache-cap").textContent = String(stats.cap);
+    $("cache-stats").textContent = `保存済み：${stats.count} / ${stats.cap} 枚`;
+
+    const layerKey = $("cache-layer-select").value;
+    const zMin = parseInt($("cache-zmin").value, 10) || 13;
+    const zMax = parseInt($("cache-zmax").value, 10) || 15;
+    const urls = enumerateTiles(state.map.getBounds(), zMin, zMax, layerKey);
+    const over = urls.length > MAX_BATCH_TILES ? `（上限 ${MAX_BATCH_TILES} 枚超過）` : "";
+    $("cache-estimate").textContent = `現在の画面範囲の枚数：${urls.length} 枚 ${over}`;
+  }
+
+  async function startTilePrecache() {
+    const layerKey = $("cache-layer-select").value;
+    const zMin = parseInt($("cache-zmin").value, 10) || 13;
+    const zMax = parseInt($("cache-zmax").value, 10) || 15;
+
+    $("cache-progress-wrap").classList.remove("hidden");
+    $("cache-progress-bar").style.width = "0%";
+    $("btn-start-cache").disabled = true;
+
+    try {
+      const res = await window.FieldAtlasTiles.precacheArea({
+        bounds: state.map.getBounds(),
+        zMin,
+        zMax,
+        layerKey,
+        onProgress: ({ done, total }) => {
+          const pct = Math.round((done / total) * 100);
+          $("cache-progress-bar").style.width = `${pct}%`;
+        },
+      });
+      showToast(`保存 ${res.saved} 枚 / 既存 ${res.skipped} 枚（失敗 ${res.failed}）`);
+    } catch (err) {
+      showToast(err.message || "地図の保存に失敗しました", 3500);
+    } finally {
+      $("btn-start-cache").disabled = false;
+      setTimeout(() => $("cache-progress-wrap").classList.add("hidden"), 800);
+      refreshCacheUI();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Event Wiring & Startup / イベント接続と起動
+  // ------------------------------------------------------------------
+  function bindEvents() {
+    window.addEventListener("online", updateNetStatus);
+    window.addEventListener("offline", updateNetStatus);
+
+    $("btn-compass").addEventListener("click", enableCompass);
+    $("btn-credit").addEventListener("click", () => {
+      closeAllSheets();
+      $("credit-sheet").classList.remove("hidden");
+    });
+
+    $("btn-gps").addEventListener("click", () => setNavMode("follow"));
+    $("btn-heading-mode").addEventListener("click", () => {
+      setNavMode(state.navMode === "heading_up" ? "follow" : "heading_up");
+    });
+    $("btn-add-pin-here").addEventListener("click", () => {
+      const pt = state.gpsLatLon
+        ? { lat: state.gpsLatLon.lat, lon: state.gpsLatLon.lon }
+        : { lat: state.map.getCenter().lat, lon: state.map.getCenter().lng };
+      openNewPinSheet(pt.lat, pt.lon);
+    });
+
+    // Bottom tabs / 下部タブ
+    document.querySelectorAll(".fa-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const name = tab.dataset.tab;
+        setActiveTab(name);
+        closeAllSheets();
+        if (name === "pins") $("pins-sheet").classList.remove("hidden");
+        if (name === "tracks") $("tracks-sheet").classList.remove("hidden");
+        if (name === "offline") {
+          $("offline-sheet").classList.remove("hidden");
+          refreshCacheUI();
+        }
+      });
+    });
+
+    // Close buttons / シート閉じる
+    $("btn-close-pin-sheet").addEventListener("click", closeAllSheets);
+    $("btn-close-pins-sheet").addEventListener("click", () => {
+      closeAllSheets();
+      setActiveTab("map");
+    });
+    $("btn-close-tracks-sheet").addEventListener("click", () => {
+      closeAllSheets();
+      setActiveTab("map");
+    });
+    $("btn-close-offline-sheet").addEventListener("click", () => {
+      closeAllSheets();
+      setActiveTab("map");
+    });
+    $("btn-close-credit-sheet").addEventListener("click", closeAllSheets);
+
+    // Pin sheet controls / ピン操作
+    document.querySelectorAll("#pin-type-row .fa-type-btn").forEach((btn) => {
+      btn.addEventListener("click", () => setPinTypeUI(btn.dataset.type));
+    });
+    $("input-camera").addEventListener("change", handlePhotoSelected);
+    $("input-gallery").addEventListener("change", handlePhotoSelected);
+    $("btn-remove-photo").addEventListener("click", () => setDraftPhoto(null));
+    $("btn-toggle-move").addEventListener("click", togglePinMoveLock);
+    $("btn-save-pin").addEventListener("click", saveCurrentPin);
+    $("btn-delete-pin").addEventListener("click", deleteCurrentPin);
+    $("btn-target-pin").addEventListener("click", () => {
+      state.targetPinId = state.editingPinId;
+      closeAllSheets();
+      updateTrackHud();
+      showToast("軌跡上の目的地に設定しました");
+    });
+
+    // Pins export & import / ピンの GPX・JSON 書き出し・読込
+    $("btn-export-gpx").addEventListener("click", () => {
+      if (state.pins.length === 0) return showToast("書き出すピンがありません");
+      const gpx = window.FieldAtlasGPX.pinsToGpx(state.pins);
+      downloadText(`field_atlas_pins_${new Date().toISOString().slice(0, 10)}.gpx`, gpx, "application/gpx+xml");
+    });
+    $("btn-export-json").addEventListener("click", () => {
+      if (state.pins.length === 0) return showToast("書き出すピンがありません");
+      downloadText(
+        `field_atlas_pins_${new Date().toISOString().slice(0, 10)}.json`,
+        JSON.stringify({ schemaVersion: 1, pins: state.pins }, null, 2),
+        "application/json"
+      );
+    });
+    $("input-import-json").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        const arr = Array.isArray(parsed) ? parsed : parsed.pins || [];
+        let count = 0;
+        for (const p of arr) {
+          if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
+          const item = {
+            id: p.id || uid("pin"),
+            pinType: PIN_META[p.pinType] ? p.pinType : "shooting",
+            title: p.title || formatAutoTitle(p.pinType),
+            memo: p.memo || "",
+            lat: p.lat,
+            lon: p.lon,
+            photoDataUrl: p.photoDataUrl || null,
+            createdAt: p.createdAt || new Date().toISOString(),
+          };
+          if (!state.pins.some((x) => x.id === item.id)) {
+            state.pins.push(item);
+            await window.FieldAtlasDB.savePin(item);
+            count++;
+          }
+        }
+        renderAllPins();
+        showToast(`${count} 件のピンを読み込みました`);
+      } catch {
+        showToast("JSON の読み込みに失敗しました");
+      }
+    });
+
+    // Track controls / 軌跡操作
+    $("input-gpx").addEventListener("change", handleGpxFiles);
+    $("btn-reverse-track").addEventListener("click", async () => {
+      const t = state.tracks.find((x) => x.id === state.activeTrackId);
+      if (!t) return;
+      t.reversed = !t.reversed;
+      await window.FieldAtlasDB.saveTrack(t);
+      updateTrackHud();
+    });
+    $("btn-stop-track").addEventListener("click", () => {
+      state.activeTrackId = null;
+      state.targetPinId = null;
+      renderTracksOnMap();
+      renderTracksList();
+      updateTrackHud();
+    });
+    $("btn-clear-target").addEventListener("click", () => {
+      state.targetPinId = null;
+      updateTrackHud();
+    });
+    $("alert-threshold-input").addEventListener("change", async (e) => {
+      const v = Math.max(5, Math.min(500, parseInt(e.target.value, 10) || 30));
+      state.alertThresholdM = v;
+      e.target.value = String(v);
+      await window.FieldAtlasDB.setSetting("alertThresholdM", v);
+      updateTrackHud();
+    });
+
+    // Offline cache controls / 圏外キャッシュ操作
+    $("cache-layer-select").addEventListener("change", refreshCacheUI);
+    $("cache-zmin").addEventListener("change", refreshCacheUI);
+    $("cache-zmax").addEventListener("change", refreshCacheUI);
+    $("btn-start-cache").addEventListener("click", startTilePrecache);
+    $("btn-clear-cache").addEventListener("click", async () => {
+      await window.FieldAtlasTiles.clearTileCache();
+      refreshCacheUI();
+      showToast("保存済み地図を消去しました");
+    });
+  }
+
+  async function init() {
+    updateNetStatus();
+    registerSW();
+    initMap();
+    bindEvents();
+
+    const [pins, tracks, lastView, threshold] = await Promise.all([
+      window.FieldAtlasDB.listPins(),
+      window.FieldAtlasDB.listTracks(),
+      window.FieldAtlasDB.getSetting("lastView", null),
+      window.FieldAtlasDB.getSetting("alertThresholdM", 30),
+    ]);
+
+    state.pins = pins;
+    state.tracks = tracks;
+    state.alertThresholdM = threshold;
+    $("alert-threshold-input").value = String(threshold);
+
+    if (lastView && Number.isFinite(lastView.lat) && Number.isFinite(lastView.lon)) {
+      state.map.setView([lastView.lat, lastView.lon], lastView.zoom || 12);
+    }
+
+    renderAllPins();
+    renderTracksOnMap();
+    renderTracksList();
+
+    // Auto-start GPS watch only if already granted / 許可済みなら自動で現在地監視を開始
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions
+        .query({ name: "geolocation" })
+        .then((res) => {
+          if (res.state === "granted") startGpsWatch(false);
+        })
+        .catch(() => {});
+    }
+  }
+
+  init();
+})();
