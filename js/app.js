@@ -47,6 +47,8 @@
 
     // Offline cache / 圏外キャッシュ
     cachingAbort: null,
+    cacheRect: null,
+    cacheHandles: [],
   };
 
   const $ = (id) => document.getElementById(id);
@@ -73,6 +75,7 @@
 
   function closeAllSheets() {
     document.querySelectorAll(".fa-sheet").forEach((s) => s.classList.add("hidden"));
+    hideCacheRect();
   }
 
   function setActiveTab(tabName) {
@@ -820,8 +823,69 @@
   }
 
   // ------------------------------------------------------------------
-  // Offline Pre-Cache Sheet / 圏外地図の事前キャッシュ
+  // Offline Pre-Cache Sheet & Map Rectangle / 圏外地図の保存範囲四角＆キャッシュ
   // ------------------------------------------------------------------
+  function getVisibleUpperBounds() {
+    // Center the initial rectangle in the upper ~42% of the map above the bottom sheet
+    // ボトムシートの上側に見える範囲に四角を収める
+    const b = state.map.getBounds();
+    const n = b.getNorth();
+    const s = b.getSouth();
+    const w = b.getWest();
+    const e = b.getEast();
+    const latSpan = n - s;
+    const lonSpan = e - w;
+    return L.latLngBounds(
+      [s + latSpan * 0.56, w + lonSpan * 0.14],
+      [n - latSpan * 0.10, e - lonSpan * 0.14]
+    );
+  }
+
+  function hideCacheRect() {
+    if (state.cacheRect) {
+      state.map.removeLayer(state.cacheRect);
+      state.cacheRect = null;
+    }
+    for (const h of state.cacheHandles) {
+      state.map.removeLayer(h);
+    }
+    state.cacheHandles = [];
+  }
+
+  function showCacheRect(resetToView = false) {
+    if (state.cacheRect && !resetToView) return;
+    hideCacheRect();
+
+    const bounds = getVisibleUpperBounds();
+    state.cacheRect = L.rectangle(bounds, {
+      color: "#38bdf8",
+      weight: 2.5,
+      dashArray: "6 4",
+      fillColor: "#38bdf8",
+      fillOpacity: 0.15,
+    }).addTo(state.map);
+
+    const handleIcon = L.divIcon({
+      className: "fa-rect-handle",
+      html: `<div class="fa-rect-handle-dot"></div>`,
+      iconSize: [28, 28],
+      iconAnchor: [14, 14],
+    });
+
+    const nw = L.marker(bounds.getNorthWest(), { draggable: true, icon: handleIcon, zIndexOffset: 900 }).addTo(state.map);
+    const se = L.marker(bounds.getSouthEast(), { draggable: true, icon: handleIcon, zIndexOffset: 900 }).addTo(state.map);
+
+    const syncFromHandles = () => {
+      if (!state.cacheRect) return;
+      state.cacheRect.setBounds(L.latLngBounds(nw.getLatLng(), se.getLatLng()));
+      refreshCacheUI();
+    };
+
+    nw.on("drag", syncFromHandles);
+    se.on("drag", syncFromHandles);
+    state.cacheHandles = [nw, se];
+  }
+
   async function refreshCacheUI() {
     const { getCacheStats, enumerateTiles, estimateSizeMB, MAX_BATCH_TILES } = window.FieldAtlasTiles;
     const stats = await getCacheStats();
@@ -831,16 +895,18 @@
     const layerKey = $("cache-layer-select").value;
     const zMin = parseInt($("cache-zmin").value, 10) || 13;
     const zMax = parseInt($("cache-zmax").value, 10) || 15;
-    const urls = enumerateTiles(state.map.getBounds(), zMin, zMax, layerKey);
+    const targetBounds = state.cacheRect ? state.cacheRect.getBounds() : state.map.getBounds();
+    const urls = enumerateTiles(targetBounds, zMin, zMax, layerKey);
     const mb = estimateSizeMB(urls.length, layerKey);
     const over = urls.length > MAX_BATCH_TILES ? `（1回の上限 ${MAX_BATCH_TILES.toLocaleString()} 枚超過）` : "";
-    $("cache-estimate").textContent = `現在の画面範囲：${urls.length.toLocaleString()} 枚（目安 約 ${mb} MB）${over}`;
+    $("cache-estimate").textContent = `選択四角の範囲：${urls.length.toLocaleString()} 枚（目安 約 ${mb} MB）${over}`;
   }
 
   async function startTilePrecache() {
     const layerKey = $("cache-layer-select").value;
     const zMin = parseInt($("cache-zmin").value, 10) || 13;
     const zMax = parseInt($("cache-zmax").value, 10) || 15;
+    const targetBounds = state.cacheRect ? state.cacheRect.getBounds() : state.map.getBounds();
 
     state.cachingAbort = new AbortController();
     $("cache-progress-wrap").classList.remove("hidden");
@@ -850,7 +916,7 @@
 
     try {
       const res = await window.FieldAtlasTiles.precacheArea({
-        bounds: state.map.getBounds(),
+        bounds: targetBounds,
         zMin,
         zMax,
         layerKey,
@@ -911,6 +977,7 @@
         if (name === "tracks") $("tracks-sheet").classList.remove("hidden");
         if (name === "offline") {
           $("offline-sheet").classList.remove("hidden");
+          showCacheRect(true);
           refreshCacheUI();
         }
       });
@@ -1025,6 +1092,10 @@
     });
 
     // Offline cache controls / 圏外キャッシュ操作
+    $("btn-fit-cache-rect").addEventListener("click", () => {
+      showCacheRect(true);
+      refreshCacheUI();
+    });
     $("cache-layer-select").addEventListener("change", refreshCacheUI);
     $("cache-zmin").addEventListener("change", refreshCacheUI);
     $("cache-zmax").addEventListener("change", refreshCacheUI);

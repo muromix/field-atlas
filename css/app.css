@@ -670,3 +670,26 @@ html, body {
   border-color: #f59e0b;
   box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.4);
 }
+
+/* Offline Cache Area Handle / 圏外範囲の四隅ハンドル */
+.fa-rect-handle {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fa-rect-handle-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #38bdf8;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+}
+
+/* Keep offline sheet compact so the map rectangle stays visible above / 四角が見えるよう少し低めに表示 */
+#offline-sheet {
+  max-height: 52dvh;
+}

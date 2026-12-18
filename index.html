@@ -183,9 +183,12 @@
       </div>
       <div class="fa-sheet-body">
         <div class="fa-hint">
-          家の Wi-Fi で今見えている地図範囲を保存しておくと、圏外でもオンラインと同じように表示できます（上限 <span id="cache-cap">15000</span> 枚・超えたら古い順に削除）。表示した範囲も自動保存されます。
+          地図上の<strong>青い四角</strong>の範囲を保存します（四隅の●をドラッグでサイズ調整）。表示した範囲も自動保存されます（上限 <span id="cache-cap">15000</span> 枚）。
         </div>
-        <div class="fa-stat-box" id="cache-stats">保存済み：— 枚</div>
+        <div class="fa-row-gap">
+          <div class="fa-stat-box" id="cache-stats" style="flex:1">保存済み：— 枚</div>
+          <button type="button" class="fa-btn fa-btn-sub" id="btn-fit-cache-rect">📐 今の画面に合わせる</button>
+        </div>
 
         <div class="fa-setting-row">
           <label for="cache-layer-select">地図の種類</label>
