@@ -152,6 +152,9 @@
       // 新しい段の地図を古い地図の上にふわっと重ね、切り替わりを溶け込ませる
       fadeAnimation: true,
       doubleClickZoom: !L.Browser.touch,
+      // Leaflet's pinch shrinks the map smaller than the screen when zooming out: own pinch below
+      // Leaflet 標準のピンチは縮小時に地図が画面より小さくなるので使わず、下の独自ピンチで扱う
+      touchZoom: false,
       attributionControl: false, // Permanent attribution is rendered in .fa-gsi-bar
     });
 
@@ -174,6 +177,24 @@
         }
       }
     });
+
+    // Keep Leaflet's idea of the map size in step with the real box. On iOS (home-screen app) the
+    // viewport height settles after start-up (safe area / toolbar) without a window resize, so Leaflet
+    // kept the old size: its center sat above the real center, and the compass dial's cross (which is
+    // centered in CSS) did not land on the current-location dot.
+    // 地図の大きさを Leaflet に知らせ直す。iOS のホーム画面アプリは起動後に表示の高さが決まり直すが
+    // window の resize が来ないため、Leaflet は古い大きさのままだった → 地図の中心が実際の中心とずれ、
+    // CSS で真ん中に置いた盤の十字が現在地の点に重ならなかった。
+    if ("ResizeObserver" in window) {
+      new ResizeObserver(() => {
+        // pan:false keeps what is on screen where it is; when following, re-center on the dot
+        // pan:false で見えている地図は動かさない。追従中は現在地を真ん中に置き直す
+        state.map.invalidateSize({ animate: false, pan: false });
+        if (state.navMode !== "free" && state.gpsLatLon) {
+          state.map.setView([state.gpsLatLon.lat, state.gpsLatLon.lon], state.map.getZoom(), { animate: false });
+        }
+      }).observe(state.map.getContainer());
+    }
 
     // Save last viewport / 最後の表示位置を端末内に保存
     state.map.on("moveend", () => {
@@ -230,6 +251,7 @@
     let twoFingerStart = 0;
     let twoFingerMoved = false;
     let twoFingerOrigin = [];
+    let pinch = null;
     const mapEl = state.map.getContainer();
     const clampZoom = (z) => Math.max(state.map.getMinZoom(), Math.min(state.map.getMaxZoom(), z));
 
@@ -240,16 +262,87 @@
       }
       const nextZoom = clampZoom(Math.round(state.map.getZoom()) + delta);
       if (nextZoom === state.map.getZoom()) return;
-      // Rotated (heading-up) or following: zoom around the center (tap point math is wrong when rotated)
-      // 回転中・追従中は中心で拡縮（回転した地図ではタップ位置の換算がずれるため）
-      if (state.navMode !== "free" || mapEl.style.transform.includes("rotate")) {
-        state.map.setZoom(nextZoom, { animate: true });
-        return;
-      }
-      const rect = mapEl.getBoundingClientRect();
-      const latlng = state.map.containerPointToLatLng(L.point(clientX - rect.left, clientY - rect.top));
-      state.map.setZoomAround(latlng, nextZoom, { animate: true });
+      // Always around the screen center, like the slide, the buttons and zoom-out. The thumb taps
+      // near the bottom corner, so zooming around the tap point made the map drift each time.
+      // スライド・ボタン・縮小と同じく常に画面の中心で拡大する。親指は下の隅をタップするので、
+      // タップ位置を中心にすると拡大のたびに地図がずれていった。
+      state.map.setZoom(nextZoom, { animate: true });
     };
+
+    // Own pinch: same rule as the 1-finger slide (tile level = floor, CSS scale >= 1).
+    // Free mode zooms around the fingers and follows them; heading-up / follow zooms around the center.
+    // 独自ピンチ：1 本指スライドと同じ決まり（段は切り捨て・拡大率は 1 以上）。
+    // 自由モードは指の間を中心に拡縮して指に付いて動く。回転・追従中は画面の中心で拡縮。
+    const vpEl = document.querySelector(".fa-map-viewport");
+    const midOf = (a, b) => L.point((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2);
+    const distOf = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1;
+    const pinchMove = (a, b) => {
+      const map = state.map;
+      const vr = vpEl.getBoundingClientRect();
+      const screenCenter = L.point(vr.left + vr.width / 2, vr.top + vr.height / 2);
+      const mid = midOf(a, b);
+      if (!pinch) {
+        // Measure from where the fingers first touched (not where the jitter threshold was crossed)
+        // 起点は指を置いた位置（揺れのしきい値を越えた位置ではない）
+        const [o1, o2] = twoFingerOrigin;
+        const o = { a: { clientX: o1.x, clientY: o1.y }, b: { clientX: o2.x, clientY: o2.y } };
+        const around = state.navMode === "free" && !mapEl.style.transform.includes("rotate");
+        const z0 = map.getZoom();
+        pinch = {
+          z0,
+          d0: distOf(o.a, o.b),
+          around,
+          // latlng under the fingers at the start (map is unscaled here: CSS scale is 1)
+          anchor: around
+            ? map.unproject(map.project(map.getCenter(), z0).add(midOf(o.a, o.b).subtract(screenCenter)), z0)
+            : null,
+          target: z0,
+        };
+      }
+      const target = clampZoom(pinch.z0 + Math.log2(distOf(a, b) / pinch.d0));
+      pinch.target = target;
+      const level = clampZoom(Math.floor(target + 1e-6));
+      if (pinch.around) {
+        // Center that keeps the anchor under the fingers at the target zoom
+        // 目標の倍率で、押し始めに指の下にあった地点が今の指の下に来る中心
+        const c = map.unproject(map.project(pinch.anchor, target).subtract(mid.subtract(screenCenter)), target);
+        if (level !== map.getZoom()) {
+          map.setView(c, level, { animate: false });
+        } else {
+          const delta = map.project(c, level).subtract(map.project(map.getCenter(), level));
+          if (Math.abs(delta.x) + Math.abs(delta.y) > 0.5) map.panBy(delta, { animate: false });
+        }
+      } else if (level !== map.getZoom()) {
+        map.setZoom(level, { animate: false });
+      }
+      applySlideScale(Math.pow(2, target - map.getZoom()));
+    };
+    const pinchEnd = () => {
+      const handoff = clampZoom(Math.round(pinch.target * 4) / 4);
+      pinch = null;
+      if (handoff !== state.map.getZoom()) state.map.setZoom(handoff, { animate: false });
+      applySlideScale(1);
+    };
+
+    // iOS can cancel a touch (screenshot, system gesture): never leave the map scaled
+    // iOS が操作を取り消したとき（スクリーンショット等）に拡大率を残さない
+    mapEl.addEventListener(
+      "touchcancel",
+      () => {
+        if (pinch) pinchEnd();
+        if (oneFingerZoom) {
+          oneFingerZoom = false;
+          const handoff = clampZoom(Math.round(lastAppliedZoom * 4) / 4);
+          if (handoff !== state.map.getZoom()) state.map.setZoom(handoff, { animate: false });
+          state.map.dragging.enable();
+        }
+        twoFingerStart = 0;
+        lastTapTime = 0;
+        state.map.dragging.enable();
+        applySlideScale(1);
+      },
+      { capture: true }
+    );
 
     mapEl.addEventListener(
       "touchstart",
@@ -260,10 +353,15 @@
           twoFingerMoved = false;
           twoFingerOrigin = Array.from(e.touches, (t) => ({ id: t.identifier, x: t.clientX, y: t.clientY }));
           lastTapTime = 0;
+          pinch = null;
+          // Cancel any 1-finger drag Leaflet already started; re-enabled when both fingers are up
+          // 1 本指で始まったドラッグを止める（両方の指が離れたら戻す）
+          state.map.dragging.disable();
           if (oneFingerZoom) {
             oneFingerZoom = false;
+            const handoff = clampZoom(Math.round(lastAppliedZoom * 4) / 4);
+            if (handoff !== state.map.getZoom()) state.map.setZoom(handoff, { animate: false });
             applySlideScale(1);
-            state.map.dragging.enable();
           }
           return;
         }
@@ -298,11 +396,18 @@
       "touchmove",
       (e) => {
         if (twoFingerStart) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.touches.length !== 2) return;
           // Small finger jitter still counts as a tap / 指の小さな揺れはタップのまま
-          for (const t of e.touches) {
-            const o = twoFingerOrigin.find((p) => p.id === t.identifier);
-            if (o && Math.hypot(t.clientX - o.x, t.clientY - o.y) > 14) twoFingerMoved = true;
+          if (!twoFingerMoved) {
+            for (const t of e.touches) {
+              const o = twoFingerOrigin.find((p) => p.id === t.identifier);
+              if (o && Math.hypot(t.clientX - o.x, t.clientY - o.y) > 14) twoFingerMoved = true;
+            }
+            if (!twoFingerMoved) return;
           }
+          pinchMove(e.touches[0], e.touches[1]);
           return;
         }
         if (oneFingerZoom && e.touches.length === 1) {
@@ -339,9 +444,13 @@
       "touchend",
       (e) => {
         if (twoFingerStart) {
+          // First finger up ends the pinch; keep the size where the fingers stopped
+          // 1 本目が離れたらピンチを終え、その大きさのまま止める
+          if (pinch) pinchEnd();
           // Fingers often lift one after another: wait until both are up
           // 2 本の指は少しずれて離れるので、両方離れるまで待つ
           if (e.touches.length > 0) return;
+          state.map.dragging.enable();
           const isTap = !twoFingerMoved && Date.now() - twoFingerStart < 450;
           twoFingerStart = 0;
           lastTapTime = 0;

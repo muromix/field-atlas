@@ -17,6 +17,7 @@ import http.server
 import pathlib
 import socketserver
 import threading
+import math
 import pytest
 from playwright.sync_api import sync_playwright
 
@@ -310,6 +311,116 @@ def test_pwa_e2e_and_logic(server_url, tmp_path):
         )
         page.wait_for_timeout(700)
         assert page.evaluate("window.__faMap.getZoom()") == 12
+
+        # 12. 2-finger pinch in and out: map never smaller than the screen, zoom follows the fingers
+        # 2 本指ピンチ：地図は画面より小さくならず、倍率は指の開き具合に従う
+        pinch = page.evaluate(
+            """() => {
+                const el = document.getElementById('map');
+                const map = window.__faMap;
+                map.setZoom(12, { animate: false });
+                const r = el.getBoundingClientRect();
+                const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+                const T = (id, x, y) => new Touch({ identifier: id, target: el, clientX: x, clientY: y });
+                const ev = (type, touches, changed) => el.dispatchEvent(new TouchEvent(type,
+                    { bubbles: true, cancelable: true, touches, changedTouches: changed }));
+                const scaleOf = () => {
+                    const m = (el.style.transform || '').match(/scale\\(([\\d.]+)\\)/);
+                    return m ? parseFloat(m[1]) : 1;
+                };
+                const shrunk = [], errs = [];
+                let a = T(7, cx, cy - 100), b = T(8, cx, cy + 100);
+                ev('touchstart', [a], [a]);
+                ev('touchstart', [a, b], [b]);
+                // spread 200px -> 400px (+1), then pinch to 50px (-2)
+                const halves = [];
+                for (let h = 120; h <= 200; h += 10) halves.push(h);  // 10px per finger is tap jitter
+                for (let h = 190; h >= 25; h -= 15) halves.push(h);
+                for (const h of halves) {
+                    a = T(7, cx, cy - h); b = T(8, cx, cy + h);
+                    ev('touchmove', [a, b], [a, b]);
+                    if (scaleOf() < 0.999) shrunk.push([h, scaleOf()]);
+                    const visual = map.getZoom() + Math.log2(scaleOf());
+                    const want = 12 + Math.log2(h / 100);
+                    if (Math.abs(visual - want) > 0.01) errs.push([h, visual, want]);
+                }
+                ev('touchend', [b], [a]);
+                ev('touchend', [], [b]);
+                return { shrunk, errs, z: map.getZoom(), transform: el.style.transform };
+            }"""
+        )
+        assert pinch["shrunk"] == [], pinch
+        assert pinch["errs"] == [], pinch
+        assert abs(pinch["z"] - (12 + math.log2(25 / 100))) <= 0.125, pinch
+        assert "scale" not in pinch["transform"], pinch
+
+        # 13. touchcancel during a slide never leaves the map scaled
+        # スライド中に操作が取り消されても拡大率が残らない
+        cancelled = page.evaluate(
+            """() => {
+                const el = document.getElementById('map');
+                const r = el.getBoundingClientRect();
+                const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+                const T = (y) => new Touch({ identifier: 9, target: el, clientX: cx, clientY: y });
+                const ev = (type, t, down) => el.dispatchEvent(new TouchEvent(type,
+                    { bubbles: true, cancelable: true, touches: down ? [t] : [], changedTouches: [t] }));
+                ev('touchstart', T(cy), true); ev('touchend', T(cy), false);
+                ev('touchstart', T(cy), true);
+                ev('touchmove', T(cy + 30), true);
+                const during = el.style.transform;
+                ev('touchcancel', T(cy + 30), false);
+                return { during, after: el.style.transform };
+            }"""
+        )
+        assert "scale" in cancelled["during"], cancelled
+        assert "scale" not in cancelled["after"], cancelled
+        page.wait_for_timeout(300)
+
+        # 14. Zooming in and out from a position never drifts the map center
+        # その場で拡大・縮小を繰り返しても地図の中心がずれない
+        page.evaluate("window.__faMap.setView([43.0642, 141.3469], 12, { animate: false })")
+        page.evaluate(
+            """() => {
+                const el = document.getElementById('map');
+                const r = el.getBoundingClientRect();
+                // double-tap near the bottom-left corner (thumb position)
+                const x = r.left + 40, y = r.bottom - 80;
+                const t = new Touch({ identifier: 11, target: el, clientX: x, clientY: y });
+                const ev = (type, touches) => el.dispatchEvent(new TouchEvent(type,
+                    { bubbles: true, cancelable: true, touches, changedTouches: [t] }));
+                ev('touchstart', [t]); ev('touchend', []);
+                ev('touchstart', [t]); ev('touchend', []);
+            }"""
+        )
+        page.wait_for_timeout(600)
+        page.click("#btn-zoom-out")
+        page.wait_for_timeout(600)
+        page.click("#btn-zoom-in")
+        page.wait_for_timeout(600)
+        page.click("#btn-zoom-out")
+        page.wait_for_timeout(600)
+        drift = page.evaluate(
+            """() => {
+                const m = window.__faMap;
+                const p0 = m.project([43.0642, 141.3469], m.getZoom());
+                const p1 = m.project(m.getCenter(), m.getZoom());
+                return { px: p0.distanceTo(p1), z: m.getZoom() };
+            }"""
+        )
+        assert drift["px"] < 2, drift
+
+        # 15. When the map box changes size without a window resize (iOS start-up), Leaflet follows it
+        # window の resize なしで地図の枠の大きさが変わっても（iOS の起動直後）Leaflet が追いつく
+        page.evaluate("document.querySelector('.fa-map-viewport').style.bottom = '200px'")
+        page.wait_for_timeout(300)
+        sizes = page.evaluate(
+            """() => {
+                const m = window.__faMap, el = m.getContainer();
+                return { leaflet: m.getSize().y, real: el.clientHeight };
+            }"""
+        )
+        page.evaluate("document.querySelector('.fa-map-viewport').style.bottom = ''")
+        assert sizes["leaflet"] == sizes["real"], sizes
 
         assert errors == [], f"Errors occurred during interactions: {errors}"
         browser.close()
