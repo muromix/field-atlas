@@ -145,6 +145,7 @@
       zoom: 10,
       layers: [state.baseLayers.std],
       zoomControl: false,
+      zoomSnap: 0.25,
       doubleClickZoom: !L.Browser.touch,
       attributionControl: false, // Permanent attribution is rendered in .fa-gsi-bar
     });
@@ -189,15 +190,21 @@
       }
     });
 
-    // Fast touch zoom on iOS Safari:
-    // - Double-tap (1 finger): zoom in (+1) with minimal 140ms wait
-    // - Triple-tap (1 finger) OR single 2-finger tap: zoom out (-1)
-    // iPhone Safari 向け高速ズーム：ダブルタップ拡大（待ち短縮）・トリプルタップ／2本指タップで即縮小
-    let tapCount = 0;
+    // One-handed touch zoom on iOS Safari (Google/Apple Maps style):
+    // - Double-tap & release: instant zoom in (+1, 0ms delay)
+    // - Double-tap & hold + slide down/up: smooth continuous zoom in/out with 1 thumb
+    // - Single 2-finger tap: instant zoom out (-1)
+    // 片手ズーム：ダブルタップで即拡大／2回目を押したまま上下スライドで滑らか拡大縮小（コピーモード防止付き）
     let lastTapTime = 0;
     let lastTapX = 0;
     let lastTapY = 0;
-    let tapTimer = null;
+    let oneFingerZoom = false;
+    let zoomStartY = 0;
+    let zoomStartLevel = 10;
+    let zoomDragged = false;
+    let tapStartX = 0;
+    let tapStartY = 0;
+    let singleMoved = false;
     let twoFingerStart = 0;
     let twoFingerMoved = false;
     const mapEl = state.map.getContainer();
@@ -208,7 +215,7 @@
       const latlng = state.map.containerPointToLatLng(pt);
       const nextZoom = Math.max(
         state.map.getMinZoom(),
-        Math.min(state.map.getMaxZoom(), state.map.getZoom() + delta)
+        Math.min(state.map.getMaxZoom(), Math.round(state.map.getZoom()) + delta)
       );
       state.map.setZoomAround(latlng, nextZoom, { animate: true });
     };
@@ -219,25 +226,74 @@
         if (e.touches.length === 2) {
           twoFingerStart = Date.now();
           twoFingerMoved = false;
+          if (oneFingerZoom) {
+            oneFingerZoom = false;
+            state.map.dragging.enable();
+          }
+          return;
+        }
+        twoFingerStart = 0;
+
+        if (e.touches.length !== 1) return;
+        if (e.target.closest(".leaflet-marker-icon, .leaflet-control, button, a")) return;
+
+        const t = e.touches[0];
+        const now = Date.now();
+        const dx = t.clientX - lastTapX;
+        const dy = t.clientY - lastTapY;
+
+        if (now - lastTapTime < 300 && dx * dx + dy * dy < 48 * 48) {
+          // 2nd tap down -> enter 1-finger slide-zoom mode & block iOS copy callout
+          e.preventDefault();
+          oneFingerZoom = true;
+          zoomDragged = false;
+          zoomStartY = t.clientY;
+          zoomStartLevel = state.map.getZoom();
+          state.map.dragging.disable();
         } else {
-          twoFingerStart = 0;
+          tapStartX = t.clientX;
+          tapStartY = t.clientY;
+          singleMoved = false;
         }
       },
-      { passive: true }
+      { passive: false }
     );
 
     mapEl.addEventListener(
       "touchmove",
-      () => {
-        if (twoFingerStart) twoFingerMoved = true;
+      (e) => {
+        if (twoFingerStart) {
+          twoFingerMoved = true;
+          return;
+        }
+        if (oneFingerZoom && e.touches.length === 1) {
+          e.preventDefault();
+          const t = e.touches[0];
+          const dy = t.clientY - zoomStartY;
+          if (Math.abs(dy) > 8) zoomDragged = true;
+          if (zoomDragged) {
+            // Slide down = zoom in, slide up = zoom out (Google/Apple Maps convention)
+            const targetZoom = Math.max(
+              state.map.getMinZoom(),
+              Math.min(state.map.getMaxZoom(), zoomStartLevel + dy / 85)
+            );
+            state.map.setZoom(targetZoom, { animate: false });
+          }
+          return;
+        }
+        if (e.touches.length === 1) {
+          const t = e.touches[0];
+          if (Math.abs(t.clientX - tapStartX) > 12 || Math.abs(t.clientY - tapStartY) > 12) {
+            singleMoved = true;
+          }
+        }
       },
-      { passive: true }
+      { passive: false }
     );
 
     mapEl.addEventListener(
       "touchend",
       (e) => {
-        // Instant 0ms zoom-out on clean 2-finger tap / 2本指タップは待ち時間なしで即縮小
         if (twoFingerStart && !twoFingerMoved && e.touches.length === 0 && Date.now() - twoFingerStart < 260) {
           twoFingerStart = 0;
           const t = e.changedTouches[0];
@@ -245,42 +301,29 @@
           return;
         }
 
+        if (oneFingerZoom && e.touches.length === 0) {
+          e.preventDefault();
+          oneFingerZoom = false;
+          lastTapTime = 0;
+          state.map.dragging.enable();
+          if (!zoomDragged) {
+            // Quick double-tap without sliding -> instant +1 zoom in
+            const t = e.changedTouches[0];
+            zoomAt(t.clientX, t.clientY, +1);
+          }
+          return;
+        }
+
         if (e.touches.length > 0 || e.changedTouches.length !== 1) return;
-        // Ignore taps on markers, handles, or map controls / ピンやコントロール上のタップは除外
         if (e.target.closest(".leaflet-marker-icon, .leaflet-control, button, a")) return;
 
-        const t = e.changedTouches[0];
-        const now = Date.now();
-        const dx = t.clientX - lastTapX;
-        const dy = t.clientY - lastTapY;
-
-        if (now - lastTapTime < 260 && dx * dx + dy * dy < 44 * 44) {
-          tapCount += 1;
+        if (!singleMoved) {
+          const t = e.changedTouches[0];
+          lastTapTime = Date.now();
+          lastTapX = t.clientX;
+          lastTapY = t.clientY;
         } else {
-          tapCount = 1;
-        }
-        lastTapTime = now;
-        lastTapX = t.clientX;
-        lastTapY = t.clientY;
-
-        if (tapTimer) {
-          clearTimeout(tapTimer);
-          tapTimer = null;
-        }
-
-        if (tapCount === 2) {
-          e.preventDefault();
-          const cx = t.clientX;
-          const cy = t.clientY;
-          tapTimer = setTimeout(() => {
-            tapTimer = null;
-            tapCount = 0;
-            zoomAt(cx, cy, +1);
-          }, 140);
-        } else if (tapCount >= 3) {
-          e.preventDefault();
-          tapCount = 0;
-          zoomAt(t.clientX, t.clientY, -1);
+          lastTapTime = 0;
         }
       },
       { passive: false }
