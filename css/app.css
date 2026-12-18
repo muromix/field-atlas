@@ -166,10 +166,10 @@ input, textarea {
   gap: 8px;
   padding: 8px 11px;
   border-radius: 12px;
-  background: var(--panel);
+  background: #121921;
   border: 1px solid var(--border);
-  backdrop-filter: blur(8px);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.38);
+  -webkit-font-smoothing: antialiased;
 }
 
 .fa-brand {
@@ -241,10 +241,10 @@ input, textarea {
   z-index: 680;
   padding: 9px 11px;
   border-radius: 12px;
-  background: var(--panel);
+  background: #121921;
   border: 1px solid var(--border);
-  backdrop-filter: blur(8px);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  -webkit-font-smoothing: antialiased;
 }
 
 .fa-track-hud.off-track {
