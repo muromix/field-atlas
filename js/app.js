@@ -836,14 +836,16 @@
     const lonSpan = e - w;
     const isCompact = $("offline-sheet").classList.contains("compact");
     if (isCompact) {
+      // Same comfortable size (0.38 x 0.72), centered in the expanded map view
+      // 四角の大きさは変えず、広くなった画面の中央付近に配置
       return L.latLngBounds(
-        [s + latSpan * 0.16, w + lonSpan * 0.10],
-        [n - latSpan * 0.12, e - lonSpan * 0.10]
+        [s + latSpan * 0.32, w + lonSpan * 0.14],
+        [s + latSpan * 0.70, e - lonSpan * 0.14]
       );
     }
     return L.latLngBounds(
       [s + latSpan * 0.52, w + lonSpan * 0.14],
-      [n - latSpan * 0.10, e - lonSpan * 0.14]
+      [s + latSpan * 0.90, e - lonSpan * 0.14]
     );
   }
 
