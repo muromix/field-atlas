@@ -691,5 +691,22 @@ html, body {
 
 /* Keep offline sheet compact so the map rectangle stays visible above / 四角が見えるよう少し低めに表示 */
 #offline-sheet {
-  max-height: 52dvh;
+  max-height: 44dvh;
+}
+
+#offline-sheet.compact .fa-sheet-body {
+  display: none;
+}
+
+.fa-offline-mini {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px 12px;
+}
+
+.fa-btn-sm {
+  padding: 6px 10px;
+  font-size: 12px;
 }

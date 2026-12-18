@@ -899,7 +899,9 @@
     const urls = enumerateTiles(targetBounds, zMin, zMax, layerKey);
     const mb = estimateSizeMB(urls.length, layerKey);
     const over = urls.length > MAX_BATCH_TILES ? `（1回の上限 ${MAX_BATCH_TILES.toLocaleString()} 枚超過）` : "";
-    $("cache-estimate").textContent = `選択四角の範囲：${urls.length.toLocaleString()} 枚（目安 約 ${mb} MB）${over}`;
+    const msg = `選択四角：${urls.length.toLocaleString()} 枚（約 ${mb} MB）${over}`;
+    $("cache-estimate").textContent = msg;
+    $("cache-estimate-mini").textContent = msg;
   }
 
   async function startTilePrecache() {
@@ -924,7 +926,9 @@
         onProgress: ({ done, total }) => {
           const pct = Math.round((done / total) * 100);
           $("cache-progress-bar").style.width = `${pct}%`;
-          $("cache-estimate").textContent = `保存中：${done.toLocaleString()} / ${total.toLocaleString()} 枚（${pct}%）`;
+          const progMsg = `保存中：${done.toLocaleString()} / ${total.toLocaleString()} 枚（${pct}%）`;
+          $("cache-estimate").textContent = progMsg;
+          $("cache-estimate-mini").textContent = progMsg;
         },
       });
       if (state.cachingAbort.signal.aborted) {
@@ -1092,10 +1096,23 @@
     });
 
     // Offline cache controls / 圏外キャッシュ操作
+    const toggleOfflineCompact = (forceCompact = null) => {
+      const sheet = $("offline-sheet");
+      const compact = forceCompact !== null ? forceCompact : !sheet.classList.contains("compact");
+      sheet.classList.toggle("compact", compact);
+      $("offline-mini-bar").classList.toggle("hidden", !compact);
+      $("btn-toggle-offline-compact").textContent = compact ? "▲ 設定を開く" : "▼ 地図を広く";
+    };
+    $("btn-toggle-offline-compact").addEventListener("click", () => toggleOfflineCompact());
     $("btn-fit-cache-rect").addEventListener("click", () => {
       showCacheRect(true);
       refreshCacheUI();
     });
+    $("btn-fit-cache-rect-mini").addEventListener("click", () => {
+      showCacheRect(true);
+      refreshCacheUI();
+    });
+    $("btn-start-cache-mini").addEventListener("click", startTilePrecache);
     $("cache-layer-select").addEventListener("change", refreshCacheUI);
     $("cache-zmin").addEventListener("change", refreshCacheUI);
     $("cache-zmax").addEventListener("change", refreshCacheUI);

@@ -179,9 +179,20 @@
       <div class="fa-sheet-handle"></div>
       <div class="fa-sheet-head">
         <div class="fa-sheet-title">📥 圏外の地図をためる</div>
-        <button type="button" class="fa-close-btn" id="btn-close-offline-sheet">&times;</button>
+        <div class="fa-row-gap">
+          <button type="button" class="fa-mini-btn" id="btn-toggle-offline-compact">▼ 地図を広く</button>
+          <button type="button" class="fa-close-btn" id="btn-close-offline-sheet">&times;</button>
+        </div>
       </div>
-      <div class="fa-sheet-body">
+      <!-- Compact summary bar shown when collapsed / 折りたたみ時のミニバー -->
+      <div class="fa-offline-mini hidden" id="offline-mini-bar">
+        <span class="fa-hint" id="cache-estimate-mini">—</span>
+        <div class="fa-row-gap">
+          <button type="button" class="fa-mini-btn" id="btn-fit-cache-rect-mini">📐 画面に合わせる</button>
+          <button type="button" class="fa-btn fa-btn-primary fa-btn-sm" id="btn-start-cache-mini">📥 保存</button>
+        </div>
+      </div>
+      <div class="fa-sheet-body" id="offline-sheet-body">
         <div class="fa-hint">
           地図上の<strong>青い四角</strong>の範囲を保存します（四隅の●をドラッグでサイズ調整）。表示した範囲も自動保存されます（上限 <span id="cache-cap">15000</span> 枚）。
         </div>
