@@ -192,31 +192,20 @@
       }
     });
 
-    // One-handed touch zoom on iOS Safari (Google/Apple Maps style):
-    // - Double-tap & release: instant zoom in (+1, 0ms delay)
-    // - Double-tap & hold + slide down/up: smooth continuous zoom in/out with 1 thumb
+    // Clean, reliable touch zoom on iOS Safari:
+    // - Double-tap (1 finger): instant zoom in (+1)
     // - Single 2-finger tap: instant zoom out (-1)
-    // 片手ズーム：ダブルタップで即拡大／2回目を押したまま上下スライドで滑らか拡大縮小（コピーモード防止付き）
+    // - Right-side thumb ＋ / － buttons: exact 1-hand zoom anytime
+    // iPhone Safari 向け：ダブルタップ拡大・2本指タップ縮小・右下 ＋/－ で確実な片手ズーム
     let lastTapTime = 0;
     let lastTapX = 0;
     let lastTapY = 0;
-    let oneFingerZoom = false;
-    let zoomStartY = 0;
-    let zoomStartLevel = 10;
-    let zoomPendingLevel = 10;
-    let zoomDragged = false;
     let tapStartX = 0;
     let tapStartY = 0;
     let singleMoved = false;
     let twoFingerStart = 0;
     let twoFingerMoved = false;
     const mapEl = state.map.getContainer();
-    const applyLiveScale = (scale) => {
-      const rot = state.navMode === "heading_up" && state.smoothHeadingDeg != null
-        ? `rotate(${(-state.smoothHeadingDeg).toFixed(1)}deg) `
-        : "";
-      mapEl.style.transform = scale === 1 ? (rot ? rot.trim() : "") : `${rot}scale(${scale.toFixed(3)})`;
-    };
 
     const zoomAt = (clientX, clientY, delta) => {
       const rect = mapEl.getBoundingClientRect();
@@ -235,39 +224,16 @@
         if (e.touches.length === 2) {
           twoFingerStart = Date.now();
           twoFingerMoved = false;
-          if (oneFingerZoom) {
-            oneFingerZoom = false;
-            applyLiveScale(1);
-            state.map.dragging.enable();
-          }
           return;
         }
         twoFingerStart = 0;
-
-        if (e.touches.length !== 1) return;
-        if (e.target.closest(".leaflet-marker-icon, .leaflet-control, button, a")) return;
-
-        const t = e.touches[0];
-        const now = Date.now();
-        const dx = t.clientX - lastTapX;
-        const dy = t.clientY - lastTapY;
-
-        if (now - lastTapTime < 300 && dx * dx + dy * dy < 48 * 48) {
-          // 2nd tap down -> enter 1-finger slide-zoom mode & block iOS copy callout
-          e.preventDefault();
-          oneFingerZoom = true;
-          zoomDragged = false;
-          zoomStartY = t.clientY;
-          zoomStartLevel = state.map.getZoom();
-          zoomPendingLevel = zoomStartLevel;
-          state.map.dragging.disable();
-        } else {
-          tapStartX = t.clientX;
-          tapStartY = t.clientY;
+        if (e.touches.length === 1) {
+          tapStartX = e.touches[0].clientX;
+          tapStartY = e.touches[0].clientY;
           singleMoved = false;
         }
       },
-      { passive: false }
+      { passive: true }
     );
 
     mapEl.addEventListener(
@@ -277,76 +243,47 @@
           twoFingerMoved = true;
           return;
         }
-        if (oneFingerZoom && e.touches.length === 1) {
-          e.preventDefault();
-          const t = e.touches[0];
-          const dy = t.clientY - zoomStartY;
-          if (Math.abs(dy) > 8) zoomDragged = true;
-          if (zoomDragged) {
-            // Smooth GPU scale preview during slide (zero tile teardown / zero flicker!)
-            // スライド中は GPU スケールで滑らかに表示し、指を離した瞬間に 1 回だけタイル更新
-            const targetZoom = Math.max(
-              state.map.getMinZoom(),
-              Math.min(state.map.getMaxZoom(), zoomStartLevel + dy / 90)
-            );
-            zoomPendingLevel = targetZoom;
-            const scale = Math.pow(2, targetZoom - zoomStartLevel);
-            applyLiveScale(scale);
-          }
-          return;
-        }
         if (e.touches.length === 1) {
           const t = e.touches[0];
-          if (Math.abs(t.clientX - tapStartX) > 12 || Math.abs(t.clientY - tapStartY) > 12) {
+          if (Math.abs(t.clientX - tapStartX) > 16 || Math.abs(t.clientY - tapStartY) > 16) {
             singleMoved = true;
           }
         }
       },
-      { passive: false }
+      { passive: true }
     );
 
     mapEl.addEventListener(
       "touchend",
       (e) => {
-        if (twoFingerStart && !twoFingerMoved && e.touches.length === 0 && Date.now() - twoFingerStart < 260) {
+        if (twoFingerStart && !twoFingerMoved && e.touches.length === 0 && Date.now() - twoFingerStart < 280) {
           twoFingerStart = 0;
           const t = e.changedTouches[0];
           zoomAt(t.clientX, t.clientY, -1);
           return;
         }
 
-        if (oneFingerZoom && e.touches.length === 0) {
-          e.preventDefault();
-          oneFingerZoom = false;
-          lastTapTime = 0;
-          applyLiveScale(1);
-          state.map.dragging.enable();
-          if (zoomDragged) {
-            const finalZoom = Math.max(
-              state.map.getMinZoom(),
-              Math.min(state.map.getMaxZoom(), Math.round(zoomPendingLevel))
-            );
-            if (finalZoom !== state.map.getZoom()) {
-              state.map.setZoom(finalZoom, { animate: false });
-            }
-          } else {
-            // Quick double-tap without sliding -> instant +1 zoom in
-            const t = e.changedTouches[0];
-            zoomAt(t.clientX, t.clientY, +1);
-          }
-          return;
-        }
-
         if (e.touches.length > 0 || e.changedTouches.length !== 1) return;
         if (e.target.closest(".leaflet-marker-icon, .leaflet-control, button, a")) return;
 
-        if (!singleMoved) {
-          const t = e.changedTouches[0];
-          lastTapTime = Date.now();
+        if (singleMoved) {
+          lastTapTime = 0;
+          return;
+        }
+
+        const t = e.changedTouches[0];
+        const now = Date.now();
+        const dx = t.clientX - lastTapX;
+        const dy = t.clientY - lastTapY;
+
+        if (now - lastTapTime < 320 && dx * dx + dy * dy < 48 * 48) {
+          e.preventDefault();
+          lastTapTime = 0;
+          zoomAt(t.clientX, t.clientY, +1);
+        } else {
+          lastTapTime = now;
           lastTapX = t.clientX;
           lastTapY = t.clientY;
-        } else {
-          lastTapTime = 0;
         }
       },
       { passive: false }
@@ -1312,6 +1249,8 @@
       $("credit-sheet").classList.remove("hidden");
     });
 
+    $("btn-zoom-in").addEventListener("click", () => state.map.zoomIn());
+    $("btn-zoom-out").addEventListener("click", () => state.map.zoomOut());
     $("btn-gps").addEventListener("click", () => {
       setNavMode(state.preferHeadingUp ? "heading_up" : "follow");
     });

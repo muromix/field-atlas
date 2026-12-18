@@ -381,6 +381,14 @@ input, textarea {
   font-weight: 700;
 }
 
+.fa-fab-zoom {
+  width: 40px;
+  height: 40px;
+  font-size: 18px;
+  font-weight: 700;
+  align-self: flex-end;
+}
+
 /* Toast / トースト */
 .fa-toast {
   position: absolute;
