@@ -2,7 +2,7 @@
  * フィールドアトラス用 Service Worker（アプリ本体＋事前キャッシュ済み地理院タイルのオフライン配信）
  */
 
-const SHELL_CACHE = "field-atlas-shell-v9";
+const SHELL_CACHE = "field-atlas-shell-v10";
 const TILE_CACHE = "field-atlas-gsi-tiles-v1";
 
 const SHELL_ASSETS = [
@@ -60,7 +60,7 @@ self.addEventListener("fetch", (event) => {
         const hit = await cache.match(req);
         if (hit) return hit;
         const res = await fetch(req);
-        if (res && res.ok) {
+        if (res && (res.ok || res.type === "opaque")) {
           cache.put(req, res.clone()).catch(() => {});
         }
         return res;

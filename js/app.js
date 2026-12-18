@@ -133,7 +133,6 @@
         attribution: gsiAttr,
         maxZoom: cfg.maxZoom,
         maxNativeZoom: cfg.maxNativeZoom,
-        crossOrigin: true,
       });
     }
 

@@ -116,7 +116,7 @@
     let skipped = 0;
     let failed = 0;
 
-    // Concurrency = 4 to be polite to GSI servers / 地理院サーバーへ配慮し 4 並列に制限
+    // Concurrency = 8 for responsive downloads / 8 並列で高速化
     const queue = urls.slice();
     async function worker() {
       while (queue.length > 0) {
@@ -127,8 +127,13 @@
           if (existing) {
             skipped++;
           } else {
-            const resp = await fetch(url, { mode: "cors" });
-            if (resp.ok) {
+            let resp;
+            try {
+              resp = await fetch(url, { mode: "cors" });
+            } catch {
+              resp = await fetch(url, { mode: "no-cors" });
+            }
+            if (resp && (resp.ok || resp.type === "opaque")) {
               await cache.put(url, resp.clone());
               await window.FieldAtlasDB.putTileMeta({
                 url,
@@ -136,6 +141,8 @@
                 cachedAt: Date.now(),
               });
               saved++;
+            } else if (resp && resp.status === 404) {
+              skipped++;
             } else {
               failed++;
             }
@@ -148,7 +155,7 @@
       }
     }
 
-    const workers = Array.from({ length: 4 }, () => worker());
+    const workers = Array.from({ length: 8 }, () => worker());
     await Promise.all(workers);
     const evicted = await enforceCap();
     return { total: urls.length, saved, skipped, failed, evicted };
