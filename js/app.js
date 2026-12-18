@@ -1110,6 +1110,12 @@
       sheet.classList.toggle("compact", compact);
       $("offline-mini-bar").classList.toggle("hidden", !compact);
       $("btn-toggle-offline-compact").textContent = compact ? "▲ 設定を開く" : "▼ 地図を広く";
+      if (compact) {
+        // Move the selection rectangle down to the center of the expanded map view
+        // 「地図を広く」にした瞬間、範囲の四角を広くなった画面の中央（下寄り）へ移動
+        showCacheRect(true);
+        refreshCacheUI();
+      }
     };
     $("btn-toggle-offline-compact").addEventListener("click", () => toggleOfflineCompact());
     $("btn-fit-cache-rect").addEventListener("click", () => {
