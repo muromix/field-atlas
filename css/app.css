@@ -71,18 +71,17 @@ html, body {
   margin-top: -71vmax;
 }
 
-/* Translucent Compass Overlay over Map / 地図にかぶせる透過コンパス */
+/* Translucent 360° Topographic Compass Overlay over Map / 地図にかぶせる 360° 透過コンパス */
 .fa-compass-overlay {
   position: absolute;
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: min(68vw, 250px);
-  height: min(68vw, 250px);
+  width: min(78vw, 290px);
+  height: min(78vw, 290px);
   z-index: 450;
   pointer-events: none;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
 }
@@ -90,21 +89,52 @@ html, body {
 .fa-compass-svg {
   width: 100%;
   height: 100%;
-  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.75));
 }
 
-.fa-compass-readout {
-  position: absolute;
-  bottom: -22px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(15, 20, 25, 0.78);
-  border: 1px solid rgba(56, 189, 248, 0.45);
-  color: #eef3f8;
+.fa-compass-deg-text {
+  fill: #7f1d1d;
+  stroke: #ffffff;
+  stroke-width: 3.5px;
+  paint-order: stroke fill;
+  font-size: 16px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.fa-compass-num {
+  fill: #881337;
+  stroke: rgba(255, 255, 255, 0.92);
+  stroke-width: 2.8px;
+  paint-order: stroke fill;
   font-size: 11px;
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+}
+
+.fa-compass-dir {
+  fill: #991b1b;
+  stroke: rgba(255, 255, 255, 0.95);
+  stroke-width: 3.6px;
+  paint-order: stroke fill;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.fa-compass-dir-sub {
+  fill: #991b1b;
+  stroke: rgba(255, 255, 255, 0.92);
+  stroke-width: 3px;
+  paint-order: stroke fill;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.fa-compass-n {
+  fill: #b91c1c;
+  stroke: #ffffff;
+  stroke-width: 4.5px;
+  paint-order: stroke fill;
+  font-size: 20px;
+  font-weight: 900;
 }
 
 /* Top Bar / 上部バー */

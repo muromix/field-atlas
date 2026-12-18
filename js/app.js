@@ -338,6 +338,64 @@
     }
   }
 
+  function buildCompassDial() {
+    const dial = $("compass-dial");
+    if (!dial || dial.childElementCount > 0) return;
+
+    const cx = 140;
+    const cy = 140;
+    const rOuter = 94;
+    const parts = [];
+
+    // Crisp white halo ring + crimson main ring (readable on light & dark GSI maps)
+    // 明るい地形図でも暗い航空写真でもくっきり見える白縁＋臙脂リング
+    parts.push(`<circle cx="${cx}" cy="${cy}" r="${rOuter}" fill="none" stroke="rgba(255,255,255,0.88)" stroke-width="4" />`);
+    parts.push(`<circle cx="${cx}" cy="${cy}" r="${rOuter}" fill="none" stroke="#991b1b" stroke-width="1.8" />`);
+
+    // 5°, 10°, 30° ticks around 360° / 全周 5°・10°・30° 目盛り
+    for (let deg = 0; deg < 360; deg += 5) {
+      const is30 = deg % 30 === 0;
+      const is10 = deg % 10 === 0;
+      const len = is30 ? 9 : is10 ? 6 : 3.5;
+      const sw = is30 ? 2 : is10 ? 1.4 : 1;
+      const y1 = cy - rOuter;
+      const y2 = cy - rOuter - len;
+      parts.push(
+        `<line x1="${cx}" y1="${y1}" x2="${cx}" y2="${y2}" stroke="rgba(255,255,255,0.85)" stroke-width="${sw + 1.8}" transform="rotate(${deg} ${cx} ${cy})" />`,
+        `<line x1="${cx}" y1="${y1}" x2="${cx}" y2="${y2}" stroke="#991b1b" stroke-width="${sw}" transform="rotate(${deg} ${cx} ${cy})" />`
+      );
+    }
+
+    // Radial degree numbers every 30° inside the ring / 内側に 30° 刻みの角度数字
+    for (let deg = 0; deg < 360; deg += 30) {
+      parts.push(
+        `<text x="${cx}" y="${cy - rOuter + 15}" text-anchor="middle" class="fa-compass-num" transform="rotate(${deg} ${cx} ${cy})">${deg}</text>`
+      );
+    }
+
+    // 8 cardinal & intercardinal labels outside the ring / 外側に 8 方位ラベル
+    const dirs = [
+      { deg: 0, label: "N", cls: "fa-compass-n", offset: 18 },
+      { deg: 45, label: "NE", cls: "fa-compass-dir-sub", offset: 15 },
+      { deg: 90, label: "E", cls: "fa-compass-dir", offset: 16 },
+      { deg: 135, label: "SE", cls: "fa-compass-dir-sub", offset: 15 },
+      { deg: 180, label: "S", cls: "fa-compass-dir", offset: 16 },
+      { deg: 225, label: "SW", cls: "fa-compass-dir-sub", offset: 15 },
+      { deg: 270, label: "W", cls: "fa-compass-dir", offset: 16 },
+      { deg: 315, label: "NW", cls: "fa-compass-dir-sub", offset: 15 },
+    ];
+    for (const d of dirs) {
+      parts.push(
+        `<text x="${cx}" y="${cy - rOuter - d.offset}" text-anchor="middle" class="${d.cls}" transform="rotate(${d.deg} ${cx} ${cy})">${d.label}</text>`
+      );
+    }
+
+    // Small North pointer triangle right under N / N 直下の北向き三角
+    parts.push(`<polygon points="${cx},${cy - rOuter - 1} ${cx - 5},${cy - rOuter - 11} ${cx + 5},${cy - rOuter - 11}" fill="#b91c1c" stroke="#ffffff" stroke-width="1.2" />`);
+
+    dial.innerHTML = parts.join("");
+  }
+
   function updateCompassOverlay() {
     const ov = $("compass-overlay");
     if (!ov) return;
@@ -345,26 +403,28 @@
     $("btn-compass-overlay").classList.toggle("active", state.showCompassOverlay);
     if (!state.showCompassOverlay) return;
 
+    buildCompassDial();
+
     const dial = $("compass-dial");
     const needle = $("compass-needle");
-    const readout = $("compass-readout");
+    const degText = $("compass-deg-text");
     const h = state.smoothHeadingDeg != null ? state.smoothHeadingDeg : 0;
 
     if (state.navMode === "heading_up") {
-      // In Heading-Up, rotate the dial so red N points to true North on the rotated map
-      dial.setAttribute("transform", `rotate(${(-h).toFixed(1)} 120 120)`);
-      needle.setAttribute("transform", "rotate(0 120 120)");
+      // In Heading-Up, rotate the 360° dial so red N aligns with true North on the rotated map
+      dial.setAttribute("transform", `rotate(${(-h).toFixed(1)} 140 140)`);
+      needle.setAttribute("transform", "rotate(0 140 140)");
     } else {
-      // In North-Up, keep N at top and rotate the sky-blue heading needle
-      dial.setAttribute("transform", "rotate(0 120 120)");
-      needle.setAttribute("transform", `rotate(${h.toFixed(1)} 120 120)`);
+      // In North-Up, keep N at top and rotate the blue pointer to the facing heading
+      dial.setAttribute("transform", "rotate(0 140 140)");
+      needle.setAttribute("transform", `rotate(${h.toFixed(1)} 140 140)`);
     }
 
-    if (state.headingDeg != null) {
-      const modeTag = state.navMode === "heading_up" ? " ・ HU" : "";
-      readout.textContent = `${window.FieldAtlasGPX.bearingLabel(state.headingDeg)} ${state.headingDeg}°${modeTag}`;
+    if (state.smoothHeadingDeg != null) {
+      const disp = (((state.smoothHeadingDeg % 360) + 360) % 360).toFixed(1);
+      degText.textContent = `${disp}°`;
     } else {
-      readout.textContent = "方角オフ（上の 🧭 方角 をタップ）";
+      degText.textContent = "—°";
     }
   }
 
