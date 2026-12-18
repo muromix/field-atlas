@@ -185,10 +185,21 @@
       openNewPinSheet(e.latlng.lat, e.latlng.lng);
     });
 
-    // Break follow mode on manual drag / 手動ドラッグ時は追従を解除
+    // Break follow mode on manual drag without resizing mid-drag (prevents position jump)
+    // 手動ドラッグ開始時は追従だけ止め、サイズ戻しはドラッグ終了時に行って位置飛びを防止
     state.map.on("dragstart", () => {
       if (state.navMode !== "free") {
-        setNavMode("free");
+        state.navMode = "free";
+        $("btn-heading-mode").classList.remove("active");
+        $("btn-gps").classList.remove("active");
+      }
+    });
+
+    state.map.on("dragend", () => {
+      const vp = document.querySelector(".fa-map-viewport");
+      if (state.navMode === "free" && vp.classList.contains("heading-up")) {
+        applyMapRotation();
+        updateCompassOverlay();
       }
     });
 
@@ -544,19 +555,20 @@
 
     if (isHU) {
       if (!wasHU) {
+        const c = state.gpsLatLon ? [state.gpsLatLon.lat, state.gpsLatLon.lon] : state.map.getCenter();
         vp.classList.add("heading-up");
         state.map.invalidateSize({ animate: false });
-        if (state.gpsLatLon) {
-          state.map.setView([state.gpsLatLon.lat, state.gpsLatLon.lon], state.map.getZoom(), { animate: false });
-        }
+        state.map.setView(c, state.map.getZoom(), { animate: false });
       }
       const rot = state.smoothHeadingDeg != null ? -state.smoothHeadingDeg : 0;
       mapEl.style.transform = `rotate(${rot.toFixed(1)}deg)`;
     } else {
       if (wasHU) {
+        const c = state.map.getCenter();
         vp.classList.remove("heading-up");
         mapEl.style.transform = "";
         state.map.invalidateSize({ animate: false });
+        state.map.setView(c, state.map.getZoom(), { animate: false });
       } else {
         mapEl.style.transform = "";
       }
