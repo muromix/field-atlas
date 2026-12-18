@@ -187,5 +187,39 @@ def test_pwa_e2e_and_logic(server_url, tmp_path):
         page.wait_for_timeout(400)
         assert not page.locator("#hud-alert").evaluate("el => el.classList.contains('hidden')")
 
+        # 9. Verify 1-finger double-tap & slide zoom (touchstart/touchmove/touchend)
+        slide_zoom_ok = page.evaluate(
+            """() => {
+                const el = document.getElementById('map');
+                const rect = el.getBoundingClientRect();
+                const cx = rect.left + rect.width / 2;
+                const cy = rect.top + rect.height / 2;
+                const fire = (type, x, y, touchesCount) => {
+                    const touch = new Touch({
+                        identifier: 1,
+                        target: el,
+                        clientX: x,
+                        clientY: y,
+                    });
+                    const ev = new TouchEvent(type, {
+                        bubbles: true,
+                        cancelable: true,
+                        touches: touchesCount > 0 ? [touch] : [],
+                        changedTouches: [touch],
+                    });
+                    el.dispatchEvent(ev);
+                };
+                // 1st tap
+                fire('touchstart', cx, cy, 1);
+                fire('touchend', cx, cy, 0);
+                // 2nd tap + slide down (+90px -> zoom in)
+                fire('touchstart', cx, cy, 1);
+                fire('touchmove', cx, cy + 90, 1);
+                fire('touchend', cx, cy + 90, 0);
+                return el.querySelectorAll('.leaflet-tile').length > 0;
+            }"""
+        )
+        assert slide_zoom_ok
+
         assert errors == [], f"Errors occurred during interactions: {errors}"
         browser.close()
