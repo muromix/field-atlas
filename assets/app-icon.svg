@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Field Atlas App Icon">
+  <!--
+    Field Atlas App Icon: Shima-enaga x Compass (Dark Slate & Sky Blue)
+    Field Atlas アプリアイコン：シマエナガ × 方位磁針（ダークスレート＆空色）
+  -->
+  <defs>
+    <radialGradient id="bg-glow" cx="50%" cy="46%" r="55%">
+      <stop offset="0%" stop-color="#1b2836" />
+      <stop offset="100%" stop-color="#0f1419" />
+    </radialGradient>
+    <linearGradient id="ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+  </defs>
+
+  <!-- Background (full bleed for iOS rounded-corner mask) -->
+  <rect width="512" height="512" fill="url(#bg-glow)" />
+
+  <!-- Outer subtle degree ring -->
+  <circle cx="256" cy="256" r="196" fill="none" stroke="#2c3a47" stroke-width="4" stroke-dasharray="6 14" />
+
+  <!-- Main Compass Ring -->
+  <circle cx="256" cy="256" r="172" fill="none" stroke="url(#ring-grad)" stroke-width="14" />
+
+  <!-- Cardinal Ticks (E, S, W) -->
+  <line x1="428" y1="256" x2="452" y2="256" stroke="#9aa9b8" stroke-width="10" stroke-linecap="round" />
+  <line x1="256" y1="428" x2="256" y2="452" stroke="#9aa9b8" stroke-width="10" stroke-linecap="round" />
+  <line x1="60" y1="256" x2="84" y2="256" stroke="#9aa9b8" stroke-width="10" stroke-linecap="round" />
+
+  <!-- North Pointer Triangle (12 o'clock) -->
+  <polygon points="256,42 284,96 256,84 228,96" fill="#38bdf8" />
+
+  <!-- Shima-enaga Silhouette centered inside the compass ring -->
+  <g transform="translate(128, 126) scale(2.65)">
+    <path d="M 55.0 12.5 Q 58.0 12.0, 62.0 13.0 Q 66.0 14.0, 69.0 17.0 Q 72.0 20.0, 75.5 21.0 L 79.0 22.0 L 76.0 24.0 Q 73.0 26.0, 74.5 29.5 Q 76.0 33.0, 78.0 37.0 Q 80.0 41.0, 80.0 46.5 Q 80.0 52.0, 77.0 57.5 Q 74.0 63.0, 69.0 66.5 Q 64.0 70.0, 57.5 70.5 Q 51.0 71.0, 45.5 69.0 Q 40.0 67.0, 24.0 80.0 L 8.0 93.0 L 6.5 91.5 L 5.0 90.0 L 19.5 76.0 Q 34.0 62.0, 32.5 56.5 Q 31.0 51.0, 33.0 45.0 Q 35.0 39.0, 38.0 33.5 Q 41.0 28.0, 43.5 23.0 Q 46.0 18.0, 49.0 15.5 Q 52.0 13.0, 55.0 12.5 Z" fill="#eef3f8" />
+    <!-- Subtle eye dot -->
+    <circle cx="67.5" cy="22.5" r="2.2" fill="#0f1419" />
+  </g>
+</svg>
