@@ -823,17 +823,18 @@
   // Offline Pre-Cache Sheet / 圏外地図の事前キャッシュ
   // ------------------------------------------------------------------
   async function refreshCacheUI() {
-    const { getCacheStats, enumerateTiles, MAX_BATCH_TILES } = window.FieldAtlasTiles;
+    const { getCacheStats, enumerateTiles, estimateSizeMB, MAX_BATCH_TILES } = window.FieldAtlasTiles;
     const stats = await getCacheStats();
     $("cache-cap").textContent = String(stats.cap);
-    $("cache-stats").textContent = `保存済み：${stats.count} / ${stats.cap} 枚`;
+    $("cache-stats").textContent = `保存済み：${stats.count.toLocaleString()} / ${stats.cap.toLocaleString()} 枚`;
 
     const layerKey = $("cache-layer-select").value;
     const zMin = parseInt($("cache-zmin").value, 10) || 13;
     const zMax = parseInt($("cache-zmax").value, 10) || 15;
     const urls = enumerateTiles(state.map.getBounds(), zMin, zMax, layerKey);
-    const over = urls.length > MAX_BATCH_TILES ? `（上限 ${MAX_BATCH_TILES} 枚超過）` : "";
-    $("cache-estimate").textContent = `現在の画面範囲の枚数：${urls.length} 枚 ${over}`;
+    const mb = estimateSizeMB(urls.length, layerKey);
+    const over = urls.length > MAX_BATCH_TILES ? `（1回の上限 ${MAX_BATCH_TILES.toLocaleString()} 枚超過）` : "";
+    $("cache-estimate").textContent = `現在の画面範囲：${urls.length.toLocaleString()} 枚（目安 約 ${mb} MB）${over}`;
   }
 
   async function startTilePrecache() {
@@ -841,9 +842,11 @@
     const zMin = parseInt($("cache-zmin").value, 10) || 13;
     const zMax = parseInt($("cache-zmax").value, 10) || 15;
 
+    state.cachingAbort = new AbortController();
     $("cache-progress-wrap").classList.remove("hidden");
     $("cache-progress-bar").style.width = "0%";
     $("btn-start-cache").disabled = true;
+    $("btn-cancel-cache").classList.remove("hidden");
 
     try {
       const res = await window.FieldAtlasTiles.precacheArea({
@@ -851,16 +854,24 @@
         zMin,
         zMax,
         layerKey,
+        signal: state.cachingAbort.signal,
         onProgress: ({ done, total }) => {
           const pct = Math.round((done / total) * 100);
           $("cache-progress-bar").style.width = `${pct}%`;
+          $("cache-estimate").textContent = `保存中：${done.toLocaleString()} / ${total.toLocaleString()} 枚（${pct}%）`;
         },
       });
-      showToast(`保存 ${res.saved} 枚 / 既存 ${res.skipped} 枚（失敗 ${res.failed}）`);
+      if (state.cachingAbort.signal.aborted) {
+        showToast(`中止しました（保存 ${res.saved} 枚）`);
+      } else {
+        showToast(`保存 ${res.saved} 枚 / 既存 ${res.skipped} 枚（失敗 ${res.failed}）`);
+      }
     } catch (err) {
       showToast(err.message || "地図の保存に失敗しました", 3500);
     } finally {
+      state.cachingAbort = null;
       $("btn-start-cache").disabled = false;
+      $("btn-cancel-cache").classList.add("hidden");
       setTimeout(() => $("cache-progress-wrap").classList.add("hidden"), 800);
       refreshCacheUI();
     }
@@ -1025,6 +1036,9 @@
       });
     });
     $("btn-start-cache").addEventListener("click", startTilePrecache);
+    $("btn-cancel-cache").addEventListener("click", () => {
+      if (state.cachingAbort) state.cachingAbort.abort();
+    });
     $("btn-clear-cache").addEventListener("click", async () => {
       await window.FieldAtlasTiles.clearTileCache();
       refreshCacheUI();

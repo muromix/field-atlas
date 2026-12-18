@@ -6,8 +6,8 @@
   "use strict";
 
   const TILE_CACHE = "field-atlas-gsi-tiles-v1";
-  const MAX_CACHED_TILES = 1500;
-  const MAX_BATCH_TILES = 500;
+  const MAX_CACHED_TILES = 15000;
+  const MAX_BATCH_TILES = 8000;
 
   const LAYERS = {
     std: {
@@ -168,11 +168,17 @@
     await window.FieldAtlasDB.clearTileMeta();
   }
 
+  function estimateSizeMB(count, layerKey) {
+    const kbPerTile = layerKey === "seamlessphoto" ? 35 : 20;
+    return ((count * kbPerTile) / 1024).toFixed(1);
+  }
+
   window.FieldAtlasTiles = {
     LAYERS,
     MAX_CACHED_TILES,
     MAX_BATCH_TILES,
     enumerateTiles,
+    estimateSizeMB,
     precacheArea,
     getCacheStats,
     clearTileCache,

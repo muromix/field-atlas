@@ -2,7 +2,7 @@
  * フィールドアトラス用 Service Worker（アプリ本体＋事前キャッシュ済み地理院タイルのオフライン配信）
  */
 
-const SHELL_CACHE = "field-atlas-shell-v6";
+const SHELL_CACHE = "field-atlas-shell-v7";
 const TILE_CACHE = "field-atlas-gsi-tiles-v1";
 
 const SHELL_ASSETS = [
@@ -52,14 +52,18 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(req.url);
 
-  // GSI map tiles: serve from pre-cached TILE_CACHE first, then network
-  // 地理院タイル：事前キャッシュにあれば即返却（圏外対応）、なければネットワークから取得
+  // GSI map tiles: serve from TILE_CACHE if present, otherwise fetch and cache for offline use
+  // 地理院タイル：キャッシュにあれば即返却、なければ取得しつつキャッシュへ保存（見た範囲も自動で圏外対応）
   if (url.hostname === "cyberjapandata.gsi.go.jp") {
     event.respondWith(
       caches.open(TILE_CACHE).then(async (cache) => {
         const hit = await cache.match(req);
         if (hit) return hit;
-        return fetch(req);
+        const res = await fetch(req);
+        if (res && res.ok) {
+          cache.put(req, res.clone()).catch(() => {});
+        }
+        return res;
       })
     );
     return;

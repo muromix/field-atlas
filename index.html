@@ -183,7 +183,7 @@
       </div>
       <div class="fa-sheet-body">
         <div class="fa-hint">
-          家の Wi-Fi で今見えている地図範囲を保存しておくと、圏外でも表示できます（上限 <span id="cache-cap">1500</span> 枚・超えたら古い順に削除）。
+          家の Wi-Fi で今見えている地図範囲を保存しておくと、圏外でもオンラインと同じように表示できます（上限 <span id="cache-cap">15000</span> 枚・超えたら古い順に削除）。表示した範囲も自動保存されます。
         </div>
         <div class="fa-stat-box" id="cache-stats">保存済み：— 枚</div>
 
@@ -220,6 +220,7 @@
 
         <div class="fa-row-gap">
           <button type="button" class="fa-btn fa-btn-primary" id="btn-start-cache">📥 この範囲を保存</button>
+          <button type="button" class="fa-btn fa-btn-sub hidden" id="btn-cancel-cache">⏹️ 中止</button>
           <button type="button" class="fa-btn fa-btn-danger" id="btn-clear-cache">🗑️ すべて消す</button>
         </div>
         <div class="fa-hint">※ 事前キャッシュ機能は個人利用の検証用です。広く配布する場合は国土地理院へ測量法上の確認が必要です。</div>
