@@ -146,7 +146,7 @@
       zoom: 10,
       layers: [state.baseLayers.std],
       zoomControl: false,
-      zoomSnap: 1,
+      zoomSnap: 0.25,
       fadeAnimation: false,
       doubleClickZoom: !L.Browser.touch,
       attributionControl: false, // Permanent attribution is rendered in .fa-gsi-bar
@@ -203,14 +203,19 @@
       }
     });
 
-    // Clean, reliable touch zoom on iOS Safari:
-    // - Double-tap (1 finger): instant zoom in (+1)
+    // One-handed touch zoom on iOS Safari:
+    // - Double-tap & release: instant zoom in (+1)
+    // - Double-tap & hold + slide down/up: smooth 0.25-step zoom in/out (zero flicker with cached tiles)
     // - Single 2-finger tap: instant zoom out (-1)
-    // - Right-side thumb ＋ / － buttons: exact 1-hand zoom anytime
-    // iPhone Safari 向け：ダブルタップ拡大・2本指タップ縮小・右下 ＋/－ で確実な片手ズーム
+    // 片手ズーム：ダブルタップで即拡大／2回目を押したまま上下スライドで 0.25 刻み拡縮
     let lastTapTime = 0;
     let lastTapX = 0;
     let lastTapY = 0;
+    let oneFingerZoom = false;
+    let zoomStartY = 0;
+    let zoomStartLevel = 10;
+    let lastAppliedZoom = 10;
+    let zoomDragged = false;
     let tapStartX = 0;
     let tapStartY = 0;
     let singleMoved = false;
@@ -235,16 +240,37 @@
         if (e.touches.length === 2) {
           twoFingerStart = Date.now();
           twoFingerMoved = false;
+          if (oneFingerZoom) {
+            oneFingerZoom = false;
+            state.map.dragging.enable();
+          }
           return;
         }
         twoFingerStart = 0;
-        if (e.touches.length === 1) {
-          tapStartX = e.touches[0].clientX;
-          tapStartY = e.touches[0].clientY;
+        if (e.touches.length !== 1) return;
+        if (e.target.closest(".leaflet-marker-icon, .leaflet-control, button, a")) return;
+
+        const t = e.touches[0];
+        const now = Date.now();
+        const dx = t.clientX - lastTapX;
+        const dy = t.clientY - lastTapY;
+
+        if (now - lastTapTime < 320 && dx * dx + dy * dy < 48 * 48) {
+          e.preventDefault();
+          e.stopPropagation();
+          oneFingerZoom = true;
+          zoomDragged = false;
+          zoomStartY = t.clientY;
+          zoomStartLevel = state.map.getZoom();
+          lastAppliedZoom = zoomStartLevel;
+          state.map.dragging.disable();
+        } else {
+          tapStartX = t.clientX;
+          tapStartY = t.clientY;
           singleMoved = false;
         }
       },
-      { passive: true }
+      { passive: false, capture: true }
     );
 
     mapEl.addEventListener(
@@ -254,6 +280,25 @@
           twoFingerMoved = true;
           return;
         }
+        if (oneFingerZoom && e.touches.length === 1) {
+          e.preventDefault();
+          e.stopPropagation();
+          const t = e.touches[0];
+          const dy = t.clientY - zoomStartY;
+          if (Math.abs(dy) > 8) zoomDragged = true;
+          if (zoomDragged) {
+            const rawZoom = Math.max(
+              state.map.getMinZoom(),
+              Math.min(state.map.getMaxZoom(), zoomStartLevel + dy / 80)
+            );
+            const stepped = Math.round(rawZoom * 4) / 4;
+            if (stepped !== lastAppliedZoom) {
+              lastAppliedZoom = stepped;
+              state.map.setZoom(stepped, { animate: false });
+            }
+          }
+          return;
+        }
         if (e.touches.length === 1) {
           const t = e.touches[0];
           if (Math.abs(t.clientX - tapStartX) > 16 || Math.abs(t.clientY - tapStartY) > 16) {
@@ -261,7 +306,7 @@
           }
         }
       },
-      { passive: true }
+      { passive: false, capture: true }
     );
 
     mapEl.addEventListener(
@@ -271,6 +316,19 @@
           twoFingerStart = 0;
           const t = e.changedTouches[0];
           zoomAt(t.clientX, t.clientY, -1);
+          return;
+        }
+
+        if (oneFingerZoom && e.touches.length === 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          oneFingerZoom = false;
+          lastTapTime = 0;
+          state.map.dragging.enable();
+          if (!zoomDragged) {
+            const t = e.changedTouches[0];
+            zoomAt(t.clientX, t.clientY, +1);
+          }
           return;
         }
 
@@ -284,20 +342,11 @@
 
         const t = e.changedTouches[0];
         const now = Date.now();
-        const dx = t.clientX - lastTapX;
-        const dy = t.clientY - lastTapY;
-
-        if (now - lastTapTime < 320 && dx * dx + dy * dy < 48 * 48) {
-          e.preventDefault();
-          lastTapTime = 0;
-          zoomAt(t.clientX, t.clientY, +1);
-        } else {
-          lastTapTime = now;
-          lastTapX = t.clientX;
-          lastTapY = t.clientY;
-        }
+        lastTapTime = now;
+        lastTapX = t.clientX;
+        lastTapY = t.clientY;
       },
-      { passive: false }
+      { passive: false, capture: true }
     );
   }
 
