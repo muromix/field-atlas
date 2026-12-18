@@ -2,7 +2,7 @@
  * フィールドアトラス用 Service Worker（アプリ本体＋地理院タイルの高速オフライン配信）
  */
 
-const SHELL_CACHE = "field-atlas-shell-v16";
+const SHELL_CACHE = "field-atlas-shell-v17";
 const TILE_CACHE = "field-atlas-gsi-tiles-v1";
 
 const SHELL_ASSETS = [
@@ -22,6 +22,19 @@ const SHELL_ASSETS = [
   "./assets/shima_enaga.svg",
 ];
 
+let _shellCacheP = null;
+let _tileCacheP = null;
+
+function getShellCache() {
+  if (!_shellCacheP) _shellCacheP = caches.open(SHELL_CACHE);
+  return _shellCacheP;
+}
+
+function getTileCache() {
+  if (!_tileCacheP) _tileCacheP = caches.open(TILE_CACHE);
+  return _tileCacheP;
+}
+
 function fetchWithTimeout(req, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -30,8 +43,7 @@ function fetchWithTimeout(req, timeoutMs) {
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches
-      .open(SHELL_CACHE)
+    getShellCache()
       .then((cache) => cache.addAll(SHELL_ASSETS))
       .then(() => self.skipWaiting())
   );
@@ -58,18 +70,35 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(req.url);
 
-  // GSI map tiles: always match with ignoreVary:true (CloudFront returns Vary: Origin)
-  // 地理院タイル：Vary: Origin の不一致による欠けを防ぐため ignoreVary: true で検索
+  // GSI map tiles: fast O(1) URL lookup first, fallback to ignoreVary for legacy entries,
+  // and instant 504 when offline so uncached edge tiles never stall the connection pool.
+  // 地理院タイル：高速 URL 一致を先に引き、オフライン時の未キャッシュは即 504 返却して詰まりを防止
   if (url.hostname === "cyberjapandata.gsi.go.jp") {
     event.respondWith(
-      caches.open(TILE_CACHE).then(async (cache) => {
-        const hit = await cache.match(req, { ignoreVary: true });
-        if (hit) return hit;
+      getTileCache().then(async (cache) => {
+        const fastHit = await cache.match(req.url);
+        if (fastHit) return fastHit;
+
+        const legacyHit = await cache.match(req, { ignoreVary: true });
+        if (legacyHit) return legacyHit;
+
+        if (self.navigator && self.navigator.onLine === false) {
+          return new Response("", { status: 504, statusText: "Offline" });
+        }
 
         try {
-          const res = await fetchWithTimeout(req, 5000);
-          if (res && (res.ok || res.type === "opaque")) {
-            cache.put(req, res.clone()).catch(() => {});
+          const res = await fetchWithTimeout(req, 4000);
+          if (res && res.ok) {
+            const clone = res.clone();
+            clone.blob().then((blob) => {
+              const clean = new Response(blob, {
+                status: 200,
+                headers: { "Content-Type": res.headers.get("Content-Type") || "image/png" },
+              });
+              cache.put(req.url, clean).catch(() => {});
+            }).catch(() => {});
+          } else if (res && res.type === "opaque") {
+            cache.put(req.url, res.clone()).catch(() => {});
           }
           return res;
         } catch {
@@ -81,30 +110,35 @@ self.addEventListener("fetch", (event) => {
   }
 
   // Same-origin app shell:
-  // - Navigation (HTML): network-first with 1.5s timeout so offline transitions never hang
-  // - Static assets (JS/CSS/icons): cache-first + background refresh (Stale-While-Revalidate)
-  // 同一オリジン：HTML は 1.5 秒上限のネットワーク優先、静的資産は即時キャッシュ返却＋裏更新
+  // - Navigation (HTML): instant cache when offline; 1.2s network-first when online
+  // - Static assets: Stale-While-Revalidate (0ms from cache)
   if (url.origin === self.location.origin) {
     if (req.mode === "navigate") {
       event.respondWith(
-        fetchWithTimeout(req, 1500)
-          .then((res) => {
+        getShellCache().then(async (cache) => {
+          if (self.navigator && self.navigator.onLine === false) {
+            return (await cache.match(req, { ignoreSearch: true })) || (await cache.match("./index.html"));
+          }
+          try {
+            const res = await fetchWithTimeout(req, 1200);
             if (res && res.ok) {
-              const copy = res.clone();
-              caches.open(SHELL_CACHE).then((cache) => cache.put(req, copy));
+              cache.put(req, res.clone()).catch(() => {});
             }
             return res;
-          })
-          .catch(() =>
-            caches.match(req, { ignoreSearch: true }).then((cached) => cached || caches.match("./index.html"))
-          )
+          } catch {
+            return (await cache.match(req, { ignoreSearch: true })) || (await cache.match("./index.html"));
+          }
+        })
       );
       return;
     }
 
     event.respondWith(
-      caches.open(SHELL_CACHE).then(async (cache) => {
+      getShellCache().then(async (cache) => {
         const cached = await cache.match(req, { ignoreSearch: true });
+        if (cached && self.navigator && self.navigator.onLine === false) {
+          return cached;
+        }
         const netPromise = fetchWithTimeout(req, 3000)
           .then((res) => {
             if (res && res.ok) {

@@ -148,7 +148,22 @@
                 await new Promise((r) => setTimeout(r, 250));
               }
             }
-            if (resp && (resp.ok || resp.type === "opaque")) {
+            if (resp && resp.ok) {
+              // Strip Vary: Origin header so Safari/WebKit hits O(1) fast cache.match(url)
+              // Vary: Origin を外して保存し、Safari でのキャッシュ検索を O(1) で高速化
+              const blob = await resp.blob();
+              const cleanResp = new Response(blob, {
+                status: 200,
+                headers: { "Content-Type": resp.headers.get("Content-Type") || "image/png" },
+              });
+              await cache.put(url, cleanResp);
+              await window.FieldAtlasDB.putTileMeta({
+                url,
+                layer: layerKey,
+                cachedAt: Date.now(),
+              });
+              saved++;
+            } else if (resp && resp.type === "opaque") {
               await cache.put(url, resp.clone());
               await window.FieldAtlasDB.putTileMeta({
                 url,
