@@ -825,8 +825,8 @@
   // Offline Pre-Cache Sheet & Map Rectangle / 圏外地図の保存範囲四角＆キャッシュ
   // ------------------------------------------------------------------
   function getVisibleUpperBounds() {
-    // Center the initial rectangle in the upper ~42% of the map above the bottom sheet
-    // ボトムシートの上側に見える範囲に四角を収める
+    // Adapt rectangle placement to whether the offline sheet is collapsed (mini-bar) or expanded
+    // 「地図を広く」折りたたみ時と「設定を開く」展開時で、見えている地図領域に合わせて四角を配置
     const b = state.map.getBounds();
     const n = b.getNorth();
     const s = b.getSouth();
@@ -834,8 +834,15 @@
     const e = b.getEast();
     const latSpan = n - s;
     const lonSpan = e - w;
+    const isCompact = $("offline-sheet").classList.contains("compact");
+    if (isCompact) {
+      return L.latLngBounds(
+        [s + latSpan * 0.16, w + lonSpan * 0.10],
+        [n - latSpan * 0.12, e - lonSpan * 0.10]
+      );
+    }
     return L.latLngBounds(
-      [s + latSpan * 0.56, w + lonSpan * 0.14],
+      [s + latSpan * 0.52, w + lonSpan * 0.14],
       [n - latSpan * 0.10, e - lonSpan * 0.14]
     );
   }
