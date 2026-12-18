@@ -148,7 +148,9 @@
       layers: [state.baseLayers.std],
       zoomControl: false,
       zoomSnap: 0.25,
-      fadeAnimation: false,
+      // Fade new tiles in over the old ones so level changes blend instead of popping
+      // 新しい段の地図を古い地図の上にふわっと重ね、切り替わりを溶け込ませる
+      fadeAnimation: true,
       doubleClickZoom: !L.Browser.touch,
       attributionControl: false, // Permanent attribution is rendered in .fa-gsi-bar
     });
@@ -230,14 +232,12 @@
     let twoFingerOrigin = [];
     const mapEl = state.map.getContainer();
     const clampZoom = (z) => Math.max(state.map.getMinZoom(), Math.min(state.map.getMaxZoom(), z));
-    // Slide scale is kept in state so heading-up rotation updates do not wipe it mid-gesture
-    // スライド中の拡大率は state に置き、方角の更新で回転を書き直しても消えないようにする
-    const applySlideScale = (scale) => {
-      state.slideScale = scale;
-      mapEl.style.transform = buildMapTransform();
-    };
 
     const zoomAt = (clientX, clientY, delta) => {
+      if (delta < 0) {
+        smoothZoomOut();
+        return;
+      }
       const nextZoom = clampZoom(Math.round(state.map.getZoom()) + delta);
       if (nextZoom === state.map.getZoom()) return;
       // Rotated (heading-up) or following: zoom around the center (tap point math is wrong when rotated)
@@ -254,6 +254,7 @@
     mapEl.addEventListener(
       "touchstart",
       (e) => {
+        cancelZoomGlide();
         if (e.touches.length === 2) {
           twoFingerStart = Date.now();
           twoFingerMoved = false;
@@ -315,11 +316,11 @@
             // 目標の倍率は押し始めから測り、途中で起点を付け直さない（見た目が途切れない）
             const target = clampZoom(zoomStartLevel + dy / SLIDE_PX_PER_ZOOM);
             lastAppliedZoom = target;
-            if (Math.abs(target - state.map.getZoom()) >= 0.5) {
-              // Halfway to the next level: switch tiles, then keep the same on-screen size via CSS scale
-              // 次の段の半分まで来たらタイルを切り替え、同じフレームで CSS の拡大率を合わせて大きさを保つ
-              state.map.setZoom(clampZoom(Math.round(target)), { animate: false });
-            }
+            // Tile level = floor(target), so the CSS scale is always >= 1: the map never shrinks
+            // smaller than the screen (no blank edges); new tiles fade in over the old ones
+            // タイルの段は target の切り捨て → 拡大率は常に 1 以上で、地図が画面より小さくならない
+            const level = clampZoom(Math.floor(target + 1e-6));
+            if (level !== state.map.getZoom()) state.map.setZoom(level, { animate: false });
             applySlideScale(Math.pow(2, target - state.map.getZoom()));
           }
           return;
@@ -366,16 +367,11 @@
           lastTapTime = 0;
           state.map.dragging.enable();
           if (zoomDragged) {
-            // Hand off the current look to Leaflet (nearest 0.25 step, almost no visible change),
-            // then glide to the nearest whole level so tiles end up crisp
-            // 今の見た目のまま Leaflet に渡し（0.25 刻み・ほぼ変化なし）、近い整数の段へ動きで寄せる
+            // Stay where the finger stopped (nearest 0.25 step, almost no visible change)
+            // 指を止めた大きさのまま（0.25 刻みに丸めるだけ）
             const handoff = clampZoom(Math.round(lastAppliedZoom * 4) / 4);
             if (handoff !== state.map.getZoom()) state.map.setZoom(handoff, { animate: false });
             applySlideScale(1);
-            const finalZoom = clampZoom(Math.round(lastAppliedZoom));
-            if (finalZoom !== state.map.getZoom()) {
-              requestAnimationFrame(() => state.map.setZoom(finalZoom, { animate: true }));
-            }
           } else {
             applySlideScale(1);
             const t = e.changedTouches[0];
@@ -647,6 +643,46 @@
     state.showCompassOverlay = !!show;
     window.FieldAtlasDB.setSetting("showCompassOverlay", state.showCompassOverlay).catch(() => {});
     updateCompassOverlay();
+  }
+
+  // Slide scale is kept in state so heading-up rotation updates do not wipe it mid-gesture
+  // スライド中の拡大率は state に置き、方角の更新で回転を書き直しても消えないようにする
+  function applySlideScale(scale) {
+    state.slideScale = scale;
+    $("map").style.transform = buildMapTransform();
+  }
+
+  let zoomGlideRaf = 0;
+  function cancelZoomGlide() {
+    if (!zoomGlideRaf) return;
+    cancelAnimationFrame(zoomGlideRaf);
+    zoomGlideRaf = 0;
+    applySlideScale(1);
+  }
+
+  // Zoom out one level without ever showing the map smaller than the screen:
+  // switch to the lower level at once, hold the old size with CSS scale 2, then glide the scale to 1
+  // while the wider tiles fade in. Leaflet's own zoom-out animation shrinks the map and shows blank edges.
+  // 1 段縮小：先に下の段へ切り替えて拡大率 2 で同じ大きさを保ち、拡大率を 1 まで動かす
+  // （Leaflet 標準の縮小は地図が小さくなって周りが白く見えるため使わない）
+  function smoothZoomOut() {
+    cancelZoomGlide();
+    const map = state.map;
+    const from = map.getZoom();
+    const to = Math.max(map.getMinZoom(), Math.ceil(from - 1 - 1e-6));
+    if (to >= from) return;
+    map.setZoom(to, { animate: false });
+    const startScale = Math.pow(2, from - to);
+    const t0 = performance.now();
+    const DURATION = 300;
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / DURATION);
+      const ease = 1 - Math.pow(1 - k, 3);
+      applySlideScale(Math.pow(startScale, 1 - ease));
+      zoomGlideRaf = k < 1 ? requestAnimationFrame(step) : 0;
+    };
+    applySlideScale(startScale);
+    zoomGlideRaf = requestAnimationFrame(step);
   }
 
   // Rotation (heading-up) + temporary 1-finger slide scale, combined so neither overwrites the other
@@ -1382,7 +1418,7 @@
       showToast(isRight ? "ボタンを右側に配置しました" : "ボタンを左側に配置しました", 1800);
     });
     $("btn-zoom-in").addEventListener("click", () => state.map.zoomIn());
-    $("btn-zoom-out").addEventListener("click", () => state.map.zoomOut());
+    $("btn-zoom-out").addEventListener("click", () => smoothZoomOut());
     $("btn-gps").addEventListener("click", () => {
       setNavMode(state.preferHeadingUp ? "heading_up" : "follow");
     });

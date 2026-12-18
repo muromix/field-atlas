@@ -246,20 +246,29 @@ def test_pwa_e2e_and_logic(server_url, tmp_path):
                 fire('touchstart', cx, cy, true); fire('touchend', cx, cy, false);
                 fire('touchstart', cx, cy, true);
                 const errs = [];
-                for (let dy = 10; dy <= 140; dy += 10) {
+                const shrunk = [];
+                let switched = false;
+                // slide down (zoom in), then back up past the start (zoom out)
+                const path = [];
+                for (let dy = 10; dy <= 140; dy += 10) path.push(dy);
+                for (let dy = 130; dy >= -140; dy -= 10) path.push(dy);
+                for (const dy of path) {
                     fire('touchmove', cx, cy + dy, true);
                     const visual = (map.getZoom() - z0) + Math.log2(scaleOf());
                     const want = dy / 55;
                     if (Math.abs(visual - want) > 0.01) errs.push([dy, visual, want]);
+                    if (scaleOf() < 0.999) shrunk.push([dy, scaleOf()]);
+                    if (map.getZoom() !== z0) switched = true;
                 }
-                fire('touchend', cx, cy + 140, false);
-                return { errs, levelSwitched: map.getZoom() !== z0 };
+                fire('touchend', cx, cy - 140, false);
+                return { errs, shrunk, levelSwitched: switched };
             }"""
         )
         assert continuity["errs"] == [], continuity
+        assert continuity["shrunk"] == [], continuity  # map never smaller than the screen
         assert continuity["levelSwitched"]
         page.wait_for_timeout(700)
-        assert page.evaluate("Number.isInteger(window.__faMap.getZoom())")
+        assert page.evaluate("Number.isInteger(window.__faMap.getZoom() * 4)")
         assert page.evaluate("document.getElementById('map').style.transform.indexOf('scale') === -1")
 
         # 11. Double-tap (+1) and staggered, jittery 2-finger tap (-1)
