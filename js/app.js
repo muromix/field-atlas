@@ -145,7 +145,8 @@
       zoom: 10,
       layers: [state.baseLayers.std],
       zoomControl: false,
-      zoomSnap: 0.25,
+      zoomSnap: 1,
+      fadeAnimation: false,
       doubleClickZoom: !L.Browser.touch,
       attributionControl: false, // Permanent attribution is rendered in .fa-gsi-bar
     });
@@ -201,6 +202,7 @@
     let oneFingerZoom = false;
     let zoomStartY = 0;
     let zoomStartLevel = 10;
+    let zoomPendingLevel = 10;
     let zoomDragged = false;
     let tapStartX = 0;
     let tapStartY = 0;
@@ -208,6 +210,12 @@
     let twoFingerStart = 0;
     let twoFingerMoved = false;
     const mapEl = state.map.getContainer();
+    const applyLiveScale = (scale) => {
+      const rot = state.navMode === "heading_up" && state.smoothHeadingDeg != null
+        ? `rotate(${(-state.smoothHeadingDeg).toFixed(1)}deg) `
+        : "";
+      mapEl.style.transform = scale === 1 ? (rot ? rot.trim() : "") : `${rot}scale(${scale.toFixed(3)})`;
+    };
 
     const zoomAt = (clientX, clientY, delta) => {
       const rect = mapEl.getBoundingClientRect();
@@ -228,6 +236,7 @@
           twoFingerMoved = false;
           if (oneFingerZoom) {
             oneFingerZoom = false;
+            applyLiveScale(1);
             state.map.dragging.enable();
           }
           return;
@@ -249,6 +258,7 @@
           zoomDragged = false;
           zoomStartY = t.clientY;
           zoomStartLevel = state.map.getZoom();
+          zoomPendingLevel = zoomStartLevel;
           state.map.dragging.disable();
         } else {
           tapStartX = t.clientX;
@@ -272,12 +282,15 @@
           const dy = t.clientY - zoomStartY;
           if (Math.abs(dy) > 8) zoomDragged = true;
           if (zoomDragged) {
-            // Slide down = zoom in, slide up = zoom out (Google/Apple Maps convention)
+            // Smooth GPU scale preview during slide (zero tile teardown / zero flicker!)
+            // スライド中は GPU スケールで滑らかに表示し、指を離した瞬間に 1 回だけタイル更新
             const targetZoom = Math.max(
               state.map.getMinZoom(),
-              Math.min(state.map.getMaxZoom(), zoomStartLevel + dy / 85)
+              Math.min(state.map.getMaxZoom(), zoomStartLevel + dy / 90)
             );
-            state.map.setZoom(targetZoom, { animate: false });
+            zoomPendingLevel = targetZoom;
+            const scale = Math.pow(2, targetZoom - zoomStartLevel);
+            applyLiveScale(scale);
           }
           return;
         }
@@ -305,8 +318,17 @@
           e.preventDefault();
           oneFingerZoom = false;
           lastTapTime = 0;
+          applyLiveScale(1);
           state.map.dragging.enable();
-          if (!zoomDragged) {
+          if (zoomDragged) {
+            const finalZoom = Math.max(
+              state.map.getMinZoom(),
+              Math.min(state.map.getMaxZoom(), Math.round(zoomPendingLevel))
+            );
+            if (finalZoom !== state.map.getZoom()) {
+              state.map.setZoom(finalZoom, { animate: false });
+            }
+          } else {
             // Quick double-tap without sliding -> instant +1 zoom in
             const t = e.changedTouches[0];
             zoomAt(t.clientX, t.clientY, +1);

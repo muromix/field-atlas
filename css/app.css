@@ -67,6 +67,7 @@ input, textarea {
   height: 100%;
   transform-origin: center center;
   will-change: transform;
+  background: #e8eceb;
 }
 
 .fa-map-viewport.heading-up #map {
