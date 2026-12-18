@@ -116,22 +116,37 @@
     let skipped = 0;
     let failed = 0;
 
-    // Concurrency = 8 for responsive downloads / 8 並列で高速化
+    // Concurrency = 6 with 1 retry for reliable tile caching / 6 並列＋1 回リトライで取りこぼし防止
     const queue = urls.slice();
+    async function fetchTileOnce(url) {
+      try {
+        return await fetch(url, { mode: "cors", signal });
+      } catch (err) {
+        if (signal && signal.aborted) throw err;
+        return await fetch(url, { mode: "no-cors", signal });
+      }
+    }
+
     async function worker() {
       while (queue.length > 0) {
         if (signal && signal.aborted) return;
         const url = queue.shift();
         try {
-          const existing = await cache.match(url);
+          const existing = await cache.match(url, { ignoreVary: true });
           if (existing) {
             skipped++;
           } else {
-            let resp;
-            try {
-              resp = await fetch(url, { mode: "cors" });
-            } catch {
-              resp = await fetch(url, { mode: "no-cors" });
+            let resp = null;
+            for (let attempt = 0; attempt < 2; attempt++) {
+              try {
+                resp = await fetchTileOnce(url);
+                if (resp && (resp.ok || resp.type === "opaque" || resp.status === 404)) break;
+              } catch (err) {
+                if (signal && signal.aborted) return;
+              }
+              if (attempt === 0) {
+                await new Promise((r) => setTimeout(r, 250));
+              }
             }
             if (resp && (resp.ok || resp.type === "opaque")) {
               await cache.put(url, resp.clone());
@@ -155,7 +170,7 @@
       }
     }
 
-    const workers = Array.from({ length: 8 }, () => worker());
+    const workers = Array.from({ length: 6 }, () => worker());
     await Promise.all(workers);
     const evicted = await enforceCap();
     return { total: urls.length, saved, skipped, failed, evicted };

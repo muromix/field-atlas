@@ -1,8 +1,8 @@
 /* Field Atlas Service Worker
- * フィールドアトラス用 Service Worker（アプリ本体＋事前キャッシュ済み地理院タイルのオフライン配信）
+ * フィールドアトラス用 Service Worker（アプリ本体＋地理院タイルの高速オフライン配信）
  */
 
-const SHELL_CACHE = "field-atlas-shell-v15";
+const SHELL_CACHE = "field-atlas-shell-v16";
 const TILE_CACHE = "field-atlas-gsi-tiles-v1";
 
 const SHELL_ASSETS = [
@@ -21,6 +21,12 @@ const SHELL_ASSETS = [
   "./assets/apple-touch-icon.png",
   "./assets/shima_enaga.svg",
 ];
+
+function fetchWithTimeout(req, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(req, { signal: controller.signal }).finally(() => clearTimeout(timer));
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -52,44 +58,69 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(req.url);
 
-  // GSI map tiles: serve from TILE_CACHE if present, otherwise fetch and cache for offline use
-  // 地理院タイル：キャッシュにあれば即返却、なければ取得しつつキャッシュへ保存（見た範囲も自動で圏外対応）
+  // GSI map tiles: always match with ignoreVary:true (CloudFront returns Vary: Origin)
+  // 地理院タイル：Vary: Origin の不一致による欠けを防ぐため ignoreVary: true で検索
   if (url.hostname === "cyberjapandata.gsi.go.jp") {
     event.respondWith(
       caches.open(TILE_CACHE).then(async (cache) => {
-        const hit = await cache.match(req);
+        const hit = await cache.match(req, { ignoreVary: true });
         if (hit) return hit;
-        const res = await fetch(req);
-        if (res && (res.ok || res.type === "opaque")) {
-          cache.put(req, res.clone()).catch(() => {});
+
+        try {
+          const res = await fetchWithTimeout(req, 5000);
+          if (res && (res.ok || res.type === "opaque")) {
+            cache.put(req, res.clone()).catch(() => {});
+          }
+          return res;
+        } catch {
+          return new Response("", { status: 504, statusText: "Offline" });
         }
-        return res;
       })
     );
     return;
   }
 
-  // Same-origin app shell: network-first when online, cache fallback when offline
-  // 同一オリジンのアプリ本体：オンライン時は最新版を取得し、圏外時はキャッシュから返却
+  // Same-origin app shell:
+  // - Navigation (HTML): network-first with 1.5s timeout so offline transitions never hang
+  // - Static assets (JS/CSS/icons): cache-first + background refresh (Stale-While-Revalidate)
+  // 同一オリジン：HTML は 1.5 秒上限のネットワーク優先、静的資産は即時キャッシュ返却＋裏更新
   if (url.origin === self.location.origin) {
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res && res.ok) {
-            const copy = res.clone();
-            caches.open(SHELL_CACHE).then((cache) => cache.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() =>
-          caches.match(req, { ignoreSearch: true }).then((cached) => {
-            if (cached) return cached;
-            if (req.mode === "navigate") {
-              return caches.match("./index.html");
+    if (req.mode === "navigate") {
+      event.respondWith(
+        fetchWithTimeout(req, 1500)
+          .then((res) => {
+            if (res && res.ok) {
+              const copy = res.clone();
+              caches.open(SHELL_CACHE).then((cache) => cache.put(req, copy));
             }
-            return new Response("", { status: 503, statusText: "Offline" });
+            return res;
           })
-        )
+          .catch(() =>
+            caches.match(req, { ignoreSearch: true }).then((cached) => cached || caches.match("./index.html"))
+          )
+      );
+      return;
+    }
+
+    event.respondWith(
+      caches.open(SHELL_CACHE).then(async (cache) => {
+        const cached = await cache.match(req, { ignoreSearch: true });
+        const netPromise = fetchWithTimeout(req, 3000)
+          .then((res) => {
+            if (res && res.ok) {
+              cache.put(req, res.clone()).catch(() => {});
+            }
+            return res;
+          })
+          .catch(() => null);
+
+        if (cached) {
+          event.waitUntil(netPromise);
+          return cached;
+        }
+        const netRes = await netPromise;
+        return netRes || new Response("", { status: 503, statusText: "Offline" });
+      })
     );
   }
 });

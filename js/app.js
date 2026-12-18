@@ -987,7 +987,11 @@
   // Event Wiring & Startup / イベント接続と起動
   // ------------------------------------------------------------------
   function bindEvents() {
-    window.addEventListener("online", updateNetStatus);
+    window.addEventListener("online", () => {
+      updateNetStatus();
+      const active = state.baseLayers[state.activeLayerKey];
+      if (active) active.redraw();
+    });
     window.addEventListener("offline", updateNetStatus);
 
     $("btn-compass").addEventListener("click", enableCompass);
