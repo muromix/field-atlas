@@ -232,13 +232,45 @@ input, textarea {
   color: var(--accent);
 }
 
-/* Track Follow HUD / 前の軌跡をたどる HUD */
-.fa-track-hud {
+/* HUDs stacked under the top bar (return, then track) / 上部バーの下に積む HUD（帰る・軌跡） */
+.fa-hud-stack {
   position: absolute;
   top: calc(max(10px, env(safe-area-inset-top, 10px)) + 52px);
   left: 10px;
   right: 10px;
   z-index: 680;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.fa-hud-stack > * {
+  pointer-events: auto;
+}
+
+/* Return HUD / 帰る HUD */
+.fa-return-hud {
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: #1c1a10;
+  border: 1px solid #ca8a04;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  -webkit-font-smoothing: antialiased;
+}
+
+.fa-return-hud .fa-track-hud-name {
+  color: #fde047;
+}
+
+.fa-sheet-sub {
+  margin-top: 12px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* Track Follow HUD / 前の軌跡をたどる HUD */
+.fa-track-hud {
   padding: 9px 11px;
   border-radius: 12px;
   background: #121921;
@@ -396,6 +428,20 @@ input, textarea {
   font-size: 18px;
   font-weight: 700;
   align-self: flex-start;
+}
+
+/* Return button: after .fa-fab.active so its own colors win / 帰るボタン（.fa-fab.active より後ろに置いて色を優先） */
+.fa-fab-return {
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  letter-spacing: -0.5px;
+}
+
+.fa-fab-return.active {
+  background: #a16207;
+  border-color: #fde047;
+  color: #fffbeb;
 }
 
 /* Toast / トースト */
@@ -756,21 +802,47 @@ input, textarea {
   box-shadow: 0 0 8px rgba(56, 189, 248, 0.9);
 }
 
+/* Red map pin: the tip (bottom center) is the spot / 赤いピン：下の先端が地点 */
 .fa-pin-badge {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 15px;
-  border: 2px solid #fff;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  position: relative;
+  width: 32px;
+  height: 44px;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.55));
 }
 
-.fa-pin-badge.moving {
-  border-color: #f59e0b;
-  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.4);
+/* Leaflet gives every svg in the map z-index 200 (.leaflet-map-pane svg): beat it so the picture stays on top
+   Leaflet は地図の中の svg すべてに z-index 200 を付けるので、それより強い指定で絵を前に保つ */
+.fa-pin-badge .fa-pin-shape {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.fa-pin-emoji {
+  position: absolute;
+  left: 0;
+  top: 5px;
+  width: 32px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 21px;
+  /* Dark, so a one-color emoji still shows on the white head / 単色の絵文字でも白い頭の上で見えるよう濃い色に */
+  color: #1f2937;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+  z-index: 1;
+}
+
+/* While "位置を直す" is on: an amber ring around the head / 「位置を直す」の間は頭に橙の輪 */
+.fa-pin-badge.moving::after {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 3px solid #f59e0b;
+  box-sizing: border-box;
 }
 
 /* Offline Cache Area Handle / 圏外範囲の四隅ハンドル */

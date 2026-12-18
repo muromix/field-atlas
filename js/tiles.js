@@ -81,6 +81,33 @@
     return urls;
   }
 
+  // Same count as enumerateTiles(...).length without building the URLs
+  // enumerateTiles と同じ枚数を、URL を作らずに数える
+  function countTiles(bounds, zMin, zMax, layerKey) {
+    const layer = LAYERS[layerKey] || LAYERS.std;
+    const effMax = Math.min(zMax, layer.maxNativeZoom);
+    const effMin = Math.min(zMin, effMax);
+    let n = 0;
+    for (let z = effMin; z <= effMax; z++) {
+      const maxIdx = Math.pow(2, z) - 1;
+      const clamp = (v) => Math.max(0, Math.min(maxIdx, v));
+      const w = clamp(lonToTileX(bounds.getEast(), z)) - clamp(lonToTileX(bounds.getWest(), z)) + 1;
+      const h = clamp(latToTileY(bounds.getSouth(), z)) - clamp(latToTileY(bounds.getNorth(), z)) + 1;
+      n += w * h;
+    }
+    return n;
+  }
+
+  // Default range: from 2 up to the finest level that still fits in one batch (18 when it fits)
+  // 既定の縮尺の範囲：2 から、1 回の上限に収まるいちばん細かい段まで（収まれば 18）
+  function autoZoomRange(bounds, layerKey) {
+    const zMin = 2;
+    for (let zMax = 18; zMax > zMin; zMax--) {
+      if (countTiles(bounds, zMin, zMax, layerKey) <= MAX_BATCH_TILES) return { zMin, zMax };
+    }
+    return { zMin, zMax: zMin };
+  }
+
   async function enforceCap() {
     if (!("caches" in window)) return 0;
     const meta = await window.FieldAtlasDB.listTileMeta();
@@ -215,6 +242,8 @@
     MAX_CACHED_TILES,
     MAX_BATCH_TILES,
     enumerateTiles,
+    countTiles,
+    autoZoomRange,
     estimateSizeMB,
     precacheArea,
     getCacheStats,

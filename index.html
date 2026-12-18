@@ -30,6 +30,27 @@
       </div>
     </header>
 
+    <div class="fa-hud-stack">
+    <!-- Return HUD / 帰る HUD -->
+    <section class="fa-return-hud hidden" id="return-hud">
+      <div class="fa-track-hud-head">
+        <div class="fa-track-hud-name" id="return-goal-name">—</div>
+        <div class="fa-track-hud-actions">
+          <button type="button" class="fa-mini-btn" id="btn-return-end" title="帰るをやめる">✕</button>
+        </div>
+      </div>
+      <div class="fa-track-hud-metrics">
+        <div class="fa-metric">
+          <span class="fa-metric-label" id="return-path-label">来た道で</span>
+          <span class="fa-metric-val" id="return-path-dist">—</span>
+        </div>
+        <div class="fa-metric">
+          <span class="fa-metric-label">直線</span>
+          <span class="fa-metric-val" id="return-straight">—</span>
+        </div>
+      </div>
+    </section>
+
     <!-- Track Follow HUD / 前の軌跡をたどる HUD -->
     <section class="fa-track-hud hidden" id="track-hud">
       <div class="fa-track-hud-head">
@@ -55,6 +76,7 @@
       </div>
       <div class="fa-track-alert hidden" id="hud-alert">⚠️ 軌跡から離れています</div>
     </section>
+    </div>
 
     <!-- Map Container (rotates cleanly in Heading-Up mode) / 地図コンテナ -->
     <div class="fa-map-viewport">
@@ -88,6 +110,7 @@
     <div class="fa-fab-group" id="fab-group">
       <button type="button" class="fa-fab fa-fab-zoom" id="btn-zoom-in" title="拡大">＋</button>
       <button type="button" class="fa-fab fa-fab-zoom" id="btn-zoom-out" title="縮小">－</button>
+      <button type="button" class="fa-fab fa-fab-return" id="btn-return" title="帰る（駐車場・歩き始めまでの距離）">帰る</button>
       <button type="button" class="fa-fab" id="btn-add-pin-here" title="現在地（または中心）にピンを追加">📍</button>
       <button type="button" class="fa-fab" id="btn-heading-mode" title="追従 / ヘディングアップ切替">🧭</button>
       <button type="button" class="fa-fab fa-fab-gps" id="btn-gps" title="現在地を表示・追従">◎</button>
@@ -192,6 +215,14 @@
           <input type="number" class="fa-input fa-input-sm" id="alert-threshold-input" min="5" max="500" step="5" value="30" />
         </div>
         <div class="fa-list" id="tracks-list"></div>
+
+        <div class="fa-sheet-sub">👣 今日の足あと</div>
+        <div class="fa-stat-box" id="footprints-stats">—</div>
+        <div class="fa-row-gap">
+          <button type="button" class="fa-btn fa-btn-sub" id="btn-footprints-gpx">📤 GPX で保存</button>
+          <button type="button" class="fa-btn fa-btn-danger" id="btn-footprints-clear">🗑️ 消す</button>
+        </div>
+        <div class="fa-hint">アプリを開いている間だけ残します（画面を消していた間は点線の直線でつなぎます）。6 時間あくと新しい足あとになります。きちんとした記録は Apple Watch で。</div>
       </div>
     </section>
 

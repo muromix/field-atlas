@@ -128,6 +128,65 @@ def test_pwa_e2e_and_logic(server_url, tmp_path):
         assert 95 <= gpx_check["offTrackM"] <= 125
         assert gpx_check["alongM"] > 300
 
+        # 2b. Out and back on the same path: stay on the leg being walked, and a pin is measured to
+        #     the next time the path reaches it (on the way back too)
+        # 同じ道を行って帰る軌跡：歩いている脚のまま数える。ピンまでは次にそこを通る所まで（帰り道も）
+        outback = page.evaluate(
+            """() => {
+                const G = window.FieldAtlasGPX;
+                const pts = [];
+                let cum = 0, prev = null;
+                // 1 point per ~1 m east for 2000 m, then back west on the same line (a little GPS wobble)
+                for (let i = 0; i <= 4000; i++) {
+                    const k = i <= 2000 ? i : 4000 - i;
+                    const p = { lat: 43.06 + 0.000002 * Math.sin(i / 7), lon: 141.35 + k * 0.0000123 };
+                    if (prev) cum += G.haversineM(prev.lat, prev.lon, p.lat, p.lon);
+                    p.cumM = cum; pts.push(p); prev = p;
+                }
+                const at = (k) => [43.06, 141.35 + k * 0.0000123];
+                // walk out to the far end, round it, come back to 300 m from the start;
+                // 10 m steps (like GPS updates) near the end, where both legs are equally close
+                // 端まで行って折り返し、始点から 300 m まで戻る。端の近く（行きと帰りが同じ近さ）は 10 m 刻み
+                const route = [];
+                for (let k = 0; k < 1800; k += 100) route.push(k);
+                for (let k = 1800; k < 2000; k += 10) route.push(k);
+                for (let k = 2000; k > 1800; k -= 10) route.push(k);
+                for (let k = 1800; k >= 300; k -= 100) route.push(k);
+                let prevAlong = null;
+                const seen = [];
+                for (const k of route) {
+                    const [la, lo] = at(k);
+                    const p = G.projectOntoTrack(la, lo, pts, false, { prevAlongM: prevAlong });
+                    prevAlong = p.alongM;
+                    seen.push([k, Math.round(p.alongM)]);
+                }
+                // walked distance so far vs. along distance shown / 歩いた距離と表示の道なり距離
+                let walked = 0;
+                const gaps = [];
+                for (let i = 1; i < route.length; i++) {
+                    walked += Math.abs(route[i] - route[i - 1]);
+                    const d = seen[i][1] - walked;
+                    if (Math.abs(d) > 30) gaps.push([route[i], seen[i][1], walked]);
+                }
+                // pin at 1500 m from the start; seen from 1000 m out it is ahead, from 300 m back it is behind
+                const pin = at(1500);
+                const outPos = G.projectOntoTrack(...at(1000), pts, false);
+                const pinOut = G.projectOntoTrack(...pin, pts, false, { aheadOfM: outPos.alongM });
+                const pinBack = G.projectOntoTrack(...pin, pts, false, { aheadOfM: seen[seen.length - 1][1] });
+                return { seen, gaps, total: Math.round(cum), outAlong: Math.round(outPos.alongM),
+                         pinOut: { along: Math.round(pinOut.alongM), behind: pinOut.behind },
+                         pinBack: { along: Math.round(pinBack.alongM), behind: pinBack.behind } };
+            }"""
+        )
+        seen = outback["seen"]
+        # the along distance follows the distance walked, out and back (never jumps between legs)
+        # 道なり距離は行きも帰りも歩いた距離どおり（脚の間で飛ばない）
+        assert outback["gaps"] == [], outback
+        assert abs(seen[-1][1] - (outback["total"] - 300)) < 40, outback
+        assert abs(outback["outAlong"] - 1000) < 30, outback
+        assert not outback["pinOut"]["behind"] and abs(outback["pinOut"]["along"] - 1500) < 30, outback
+        assert outback["pinBack"]["behind"], outback
+
         # 3. Verify thumb + / - zoom buttons
         z0 = page.evaluate("() => window._testZoom = Math.round(document.querySelector('#map') ? 1 : 0)")
         page.click("#btn-zoom-in")
@@ -143,11 +202,30 @@ def test_pwa_e2e_and_logic(server_url, tmp_path):
         page.click("#btn-compass-overlay")
         assert page.locator("#compass-overlay").evaluate("el => el.classList.contains('hidden')")
 
-        # 5. Verify Offline Cache tab: rectangle, compact toggle, and 2-18 default zoom
+        # 5. Verify Offline Cache tab: rectangle, compact toggle, and the default zoom range:
+        #    2-18, lowering only the top when 2-18 would not fit in one batch
+        # 既定の縮尺の範囲は 2〜18。1 回の上限に収まらない時だけ上の端を下げる
+        page.evaluate("window.__faMap.setZoom(10, { animate: false })")
+        page.click('[data-tab="offline"]')
+        page.wait_for_timeout(200)
+        assert page.input_value("#cache-zmin") == "2"
+        assert int(page.input_value("#cache-zmax")) < 18
+        wide = page.text_content("#cache-estimate")
+        assert "超過" not in wide and "上限に収まる" in wide, wide
+        # Zoomed in at a shooting spot, the whole 2-18 fits / 撮影地まで寄せれば 2〜18 が収まる
+        page.click("#btn-close-offline-sheet")
+        page.evaluate("window.__faMap.setZoom(15, { animate: false })")
         page.click('[data-tab="offline"]')
         page.wait_for_timeout(200)
         assert page.input_value("#cache-zmin") == "2"
         assert page.input_value("#cache-zmax") == "18"
+        # Set by hand: the range stays as typed even when the rectangle moves
+        # 手で変えたら、四角を動かしてもそのまま
+        page.click('[data-zmin="13"][data-zmax="15"]')
+        page.click("#btn-fit-cache-rect")
+        page.wait_for_timeout(200)
+        assert page.input_value("#cache-zmin") == "13"
+        assert page.input_value("#cache-zmax") == "15"
         assert page.locator(".fa-rect-handle").count() == 2
         assert page.locator(".fa-rect-move").count() == 1
 
@@ -441,6 +519,69 @@ def test_pwa_e2e_and_logic(server_url, tmp_path):
         )
         page.evaluate("document.querySelector('.fa-map-viewport').style.bottom = ''")
         assert sizes["leaflet"] == sizes["real"], sizes
+
+        # 16. Footprints and the return button
+        # 足あとと「帰る」ボタン
+        page.click("#btn-stop-track")  # no track: measure on the footprints / 軌跡なし＝足あとで数える
+        lon_at = lambda k: 141.35 + k * 0.001  # ~81 m per step at 43.07 / 1 歩 約 81 m
+
+        def walk_to(k):
+            context.set_geolocation({"latitude": 43.07, "longitude": lon_at(k)})
+            page.wait_for_timeout(350)
+
+        walk_to(-1)
+        page.click('[data-tab="tracks"]')
+        page.once("dialog", lambda d: d.accept())
+        page.click("#btn-footprints-clear")
+        assert page.text_content("#footprints-stats") == "まだありません"
+        page.click("#btn-close-tracks-sheet")
+        for k in range(0, 6):
+            walk_to(k)
+        page.click('[data-tab="tracks"]')
+        stats = page.text_content("#footprints-stats")
+        assert stats.startswith("406 m・6 点") or stats.startswith("407 m・6 点"), stats
+        page.click("#btn-close-tracks-sheet")
+
+        # No parking pin: go back to where today's footprints start
+        # 駐車のピンが無ければ今日の歩き始めへ
+        page.click("#btn-return")
+        assert not page.locator("#return-hud").evaluate("el => el.classList.contains('hidden')")
+        assert "今日の歩き始め" in page.text_content("#return-goal-name")
+        assert page.text_content("#return-path-label") == "来た道で（足あと）"
+        assert page.text_content("#return-path-dist") in ("406 m", "407 m")
+        assert page.text_content("#return-straight").endswith("西")
+
+        # Walking back on the same path: footprints keep growing, the way back gets shorter
+        # 同じ道を戻る：足あとは伸びるが、戻る距離は短くなる
+        walk_to(3)
+        assert page.text_content("#return-path-dist") in ("244 m", "245 m"), page.text_content("#return-path-dist")
+        page.click("#btn-return-end")
+        assert page.locator("#return-hud").evaluate("el => el.classList.contains('hidden')")
+
+        # A parking pin at the start is chosen over the footprints' start
+        # 歩き始めに駐車のピンがあれば、そちらを戻り先にする
+        walk_to(0)
+        page.click("#btn-add-pin-here")
+        page.click('#pin-type-row [data-type="parking"]')
+        page.fill("#pin-title-input", "P1")
+        page.click("#btn-save-pin")
+        walk_to(5)
+        page.click("#btn-return")
+        assert "P1" in page.text_content("#return-goal-name")
+        assert page.text_content("#return-path-label") == "来た道で（足あと）"
+
+        # Both survive a reload (iOS may reload the page in the background)
+        # 開き直しても残る（iOS は裏に回ったページを開き直すことがある）
+        page.wait_for_timeout(200)
+        page.reload(wait_until="networkidle")
+        page.wait_for_timeout(500)
+        assert "P1" in page.text_content("#return-goal-name")
+        assert page.locator("#btn-return").evaluate("el => el.classList.contains('active')")
+        page.click('[data-tab="tracks"]')
+        assert "点" in page.text_content("#footprints-stats")
+        page.click("#btn-close-tracks-sheet")
+        page.click("#btn-return")
+        assert page.locator("#return-hud").evaluate("el => el.classList.contains('hidden')")
 
         assert errors == [], f"Errors occurred during interactions: {errors}"
         browser.close()

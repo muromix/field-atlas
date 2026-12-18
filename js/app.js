@@ -15,6 +15,19 @@
 
   const TRACK_COLORS = ["#38bdf8", "#f97316", "#a855f7", "#10b981", "#eab308"];
 
+  // Footprints / 足あと
+  const FOOTPRINT_COLOR = "#fb7185";
+  const FOOTPRINT_MAX_ACC_M = 40; // ignore coarse fixes / 誤差の大きい位置は残さない
+  const FOOTPRINT_MIN_STEP_M = 5; // at least this far (or the accuracy, up to 20 m) / 最低この距離（誤差が大きければ誤差、最大 20 m）
+  const FOOTPRINT_NEW_OUTING_MS = 6 * 3600 * 1000; // 6 h without a point starts a new day / 6 時間あいたら新しい足あと
+  const FOOTPRINT_GAP_MS = 120 * 1000; // screen was off / 画面を消していた
+  const FOOTPRINT_GAP_M = 30;
+  const FOOTPRINT_SAVE_MS = 10 * 1000;
+
+  // Return / 帰る
+  const RETURN_PIN_RANGE_M = 10000; // parking pins farther than this belong to other places / これより遠い駐車のピンは別の場所のもの
+  const RETURN_NEAR_PATH_M = 60; // the goal must be this close to the path to measure "the way you came" / 来た道で数えるのは戻り先が道のこの距離以内のとき
+
   const state = {
     map: null,
     baseLayers: {},
@@ -46,11 +59,19 @@
     tracks: [],
     trackLayers: new Map(),
     activeTrackId: null,
+    trackProgress: null, // { key: "trackId:f|r", alongM } last along distance / 前回の道なり距離
     targetPinId: null,
     alertThresholdM: 30,
 
+    // Footprints & return / 足あと・帰る
+    footprints: [], // [{ lat, lon, t }]
+    footprintLayers: [],
+    footprintSaveTimer: 0,
+    returnGoal: null, // { kind: "pin" | "footprint" | "track", pinId?, lat, lon, label }
+
     // Offline cache / 圏外キャッシュ
     cachingAbort: null,
+    cacheZoomAuto: true, // zoom range follows the rectangle until set by hand / 手で変えるまで範囲は自動
     cacheRect: null,
     cacheHandles: [],
   };
@@ -566,6 +587,7 @@
         if (!state.compassEnabled && Number.isFinite(heading)) {
           state.headingDeg = heading;
         }
+        addFootprint(latitude, longitude, accuracy);
         updateGpsMarker();
         updateTrackHud();
 
@@ -916,11 +938,20 @@
   // ------------------------------------------------------------------
   function createPinMarker(pin) {
     const meta = PIN_META[pin.pinType] || PIN_META.shooting;
+    // Red map pin; the tip points at the spot, the kind shows as the picture in the head
+    // 赤いピン。先が地点を指し、種類は頭の中の絵で見分ける
     const icon = L.divIcon({
       className: "",
-      html: `<div class="fa-pin-badge" style="background:${meta.color}">${meta.icon}</div>`,
-      iconSize: [30, 30],
-      iconAnchor: [15, 15],
+      html: `<div class="fa-pin-badge">
+               <svg class="fa-pin-shape" viewBox="0 0 32 44" width="32" height="44" aria-hidden="true">
+                 <path d="M16 1.5C8 1.5 1.5 7.8 1.5 15.6c0 10.4 12.6 25.3 13.6 26.5a1.2 1.2 0 0 0 1.8 0c1-1.2 13.6-16.1 13.6-26.5C30.5 7.8 24 1.5 16 1.5z"
+                       fill="#dc2626" stroke="#ffffff" stroke-width="2"/>
+                 <circle cx="16" cy="15.5" r="10" fill="#ffffff"/>
+               </svg>
+               <span class="fa-pin-emoji">${meta.icon}</span>
+             </div>`,
+      iconSize: [32, 44],
+      iconAnchor: [16, 43],
     });
     const marker = L.marker([pin.lat, pin.lon], {
       icon,
@@ -950,6 +981,7 @@
       createPinMarker(pin);
     }
     renderPinsList();
+    if (state.returnGoal) updateReturnHud(); // the goal pin may have moved / 戻り先のピンが動いたかもしれない
   }
 
   function renderPinsList() {
@@ -1280,7 +1312,14 @@
     }
   }
 
+  // The return panel uses the track progress, so it is refreshed right after the track panel
+  // 帰るの欄は軌跡の進み具合を使うので、軌跡の欄のすぐ後に更新する
   function updateTrackHud() {
+    updateTrackHudOnly();
+    updateReturnHud();
+  }
+
+  function updateTrackHudOnly() {
     const hud = $("track-hud");
     const track = state.tracks.find((t) => t.id === state.activeTrackId);
     if (!track || !track.points || track.points.length === 0) {
@@ -1299,12 +1338,20 @@
       hud.classList.remove("off-track");
       $("hud-alert").classList.add("hidden");
     } else {
+      // Keep to the leg we were walking on (out-and-back tracks pass the same place twice)
+      // 歩いていた脚のまま続ける（行って帰る軌跡は同じ場所を 2 回通る）
+      const progressKey = `${track.id}:${track.reversed ? "r" : "f"}`;
+      const prevAlongM = state.trackProgress && state.trackProgress.key === progressKey
+        ? state.trackProgress.alongM
+        : null;
       const proj = projectOntoTrack(
         state.gpsLatLon.lat,
         state.gpsLatLon.lon,
         track.points,
-        !!track.reversed
+        !!track.reversed,
+        { prevAlongM }
       );
+      state.trackProgress = { key: progressKey, alongM: proj.alongM, offTrackM: proj.offTrackM };
       $("hud-along-rem").textContent = `${formatDist(proj.alongM)} / 残 ${formatDist(proj.remainingM)}`;
       $("hud-off-track").textContent = `${Math.round(proj.offTrackM)} m`;
 
@@ -1318,14 +1365,241 @@
       // Remaining along-track distance to target pin / 目的ピンまでの道なり残り距離
       const targetPin = state.pins.find((p) => p.id === state.targetPinId);
       if (targetPin) {
-        const pinProj = projectOntoTrack(targetPin.lat, targetPin.lon, track.points, !!track.reversed);
+        // The next time the track reaches the pin (on the way back too); behind only if it is never ahead
+        // 次にピンの所を通る位置まで（帰り道も含む）。先に無いときだけ「後ろ」
+        const pinProj = projectOntoTrack(targetPin.lat, targetPin.lon, track.points, !!track.reversed, {
+          aheadOfM: proj.alongM,
+        });
         const diff = Math.abs(pinProj.alongM - proj.alongM);
-        $("hud-target-text").textContent = `🎯 ${targetPin.title} まで 道なり約 ${formatDist(diff)}`;
+        $("hud-target-text").textContent = pinProj.behind
+          ? `🎯 ${targetPin.title} は 道なり約 ${formatDist(diff)} 後ろ`
+          : `🎯 ${targetPin.title} まで 道なり約 ${formatDist(diff)}`;
         $("hud-target-row").classList.remove("hidden");
       } else {
         $("hud-target-row").classList.add("hidden");
       }
     }
+  }
+
+  // ------------------------------------------------------------------
+  // Footprints (while the app is open) / 足あと（アプリを開いている間）
+  // ------------------------------------------------------------------
+  function addFootprint(lat, lon, accuracy) {
+    if (!Number.isFinite(accuracy) || accuracy > FOOTPRINT_MAX_ACC_M) return;
+    const now = Date.now();
+    const pts = state.footprints;
+    const last = pts[pts.length - 1];
+    if (last && now - last.t > FOOTPRINT_NEW_OUTING_MS) {
+      pts.length = 0; // a new outing / 新しい日の足あと
+    } else if (last) {
+      const step = Math.max(FOOTPRINT_MIN_STEP_M, Math.min(accuracy, 20));
+      if (window.FieldAtlasGPX.haversineM(last.lat, last.lon, lat, lon) < step) return;
+    }
+    pts.push({ lat, lon, t: now });
+    renderFootprints();
+    scheduleFootprintSave();
+  }
+
+  function scheduleFootprintSave() {
+    if (state.footprintSaveTimer) return;
+    state.footprintSaveTimer = setTimeout(saveFootprintsNow, FOOTPRINT_SAVE_MS);
+  }
+
+  function saveFootprintsNow() {
+    clearTimeout(state.footprintSaveTimer);
+    state.footprintSaveTimer = 0;
+    return window.FieldAtlasDB.setSetting("footprints", state.footprints).catch(() => {});
+  }
+
+  function renderFootprints() {
+    for (const layer of state.footprintLayers) state.map.removeLayer(layer);
+    state.footprintLayers = [];
+    const pts = state.footprints;
+    if (pts.length >= 2) {
+      // Solid where walked with the app open; dotted straight line across a gap (screen off)
+      // アプリを開いて歩いた所は実線、画面を消していた間（間があいた所）は点線の直線
+      const { haversineM } = window.FieldAtlasGPX;
+      const runs = [];
+      const gaps = [];
+      let run = [[pts[0].lat, pts[0].lon]];
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        const isGap = b.t - a.t > FOOTPRINT_GAP_MS && haversineM(a.lat, a.lon, b.lat, b.lon) > FOOTPRINT_GAP_M;
+        if (isGap) {
+          runs.push(run);
+          gaps.push([[a.lat, a.lon], [b.lat, b.lon]]);
+          run = [[b.lat, b.lon]];
+        } else {
+          run.push([b.lat, b.lon]);
+        }
+      }
+      runs.push(run);
+      for (const r of runs) {
+        if (r.length < 2) continue;
+        state.footprintLayers.push(
+          L.polyline(r, { color: FOOTPRINT_COLOR, weight: 4, opacity: 0.9, interactive: false }).addTo(state.map)
+        );
+      }
+      for (const g of gaps) {
+        state.footprintLayers.push(
+          L.polyline(g, { color: FOOTPRINT_COLOR, weight: 3, opacity: 0.8, dashArray: "2 8", interactive: false }).addTo(state.map)
+        );
+      }
+    }
+    updateFootprintStats();
+  }
+
+  function footprintLengthM() {
+    const pts = state.footprints;
+    return pts.length >= 2 ? window.FieldAtlasGPX.withCumulative(pts)[pts.length - 1].cumM : 0;
+  }
+
+  function updateFootprintStats() {
+    const el = $("footprints-stats");
+    if (!el) return;
+    const pts = state.footprints;
+    if (pts.length === 0) {
+      el.textContent = "まだありません";
+      return;
+    }
+    const d = new Date(pts[0].t);
+    const hhmm = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+    el.textContent = `${window.FieldAtlasGPX.formatDist(footprintLengthM())}・${pts.length} 点（${hhmm} から）`;
+  }
+
+  // ------------------------------------------------------------------
+  // Return (to the car / where you started) / 帰る（駐車場・歩き始めへ）
+  // ------------------------------------------------------------------
+  function findReturnGoal() {
+    const { haversineM } = window.FieldAtlasGPX;
+    const c = state.map.getCenter();
+    const here = state.gpsLatLon || { lat: c.lat, lon: c.lng };
+
+    // 1. The nearest parking pin around here / この辺りでいちばん近い駐車のピン
+    let best = null;
+    let bestD = Infinity;
+    for (const p of state.pins) {
+      if (p.pinType !== "parking") continue;
+      const d = haversineM(here.lat, here.lon, p.lat, p.lon);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    if (best && bestD <= RETURN_PIN_RANGE_M) {
+      return { kind: "pin", pinId: best.id, lat: best.lat, lon: best.lon, label: `🅿️ ${best.title}` };
+    }
+    // 2. Where today's footprints start / 今日の足あとの歩き始め
+    if (state.footprints.length > 0) {
+      const f = state.footprints[0];
+      return { kind: "footprint", lat: f.lat, lon: f.lon, label: "👣 今日の歩き始め" };
+    }
+    // 3. The start of the track being followed / たどっている軌跡の出発点
+    const track = state.tracks.find((t) => t.id === state.activeTrackId);
+    if (track && track.points && track.points.length > 0) {
+      const s = track.reversed ? track.points[track.points.length - 1] : track.points[0];
+      return { kind: "track", lat: s.lat, lon: s.lon, label: `🥾 ${track.name} の出発点` };
+    }
+    return null;
+  }
+
+  function returnGoalLatLon() {
+    const g = state.returnGoal;
+    if (g.kind === "pin") {
+      const pin = state.pins.find((p) => p.id === g.pinId);
+      if (pin) return { lat: pin.lat, lon: pin.lon };
+    }
+    return { lat: g.lat, lon: g.lon };
+  }
+
+  function toggleReturn() {
+    if (state.returnGoal) {
+      state.returnGoal = null;
+      window.FieldAtlasDB.setSetting("returnGoal", null).catch(() => {});
+      updateReturnHud();
+      showToast("帰るをやめました", 1800);
+      return;
+    }
+    const goal = findReturnGoal();
+    if (!goal) {
+      showToast("戻り先がありません。駐車場で 🅿️ 駐車 のピンを登録してください", 3500);
+      return;
+    }
+    state.returnGoal = goal;
+    window.FieldAtlasDB.setSetting("returnGoal", goal).catch(() => {});
+    startGpsWatch(false);
+    updateReturnHud();
+    showToast(`${goal.label} までの距離を出します`, 2200);
+  }
+
+  // Distance back along the way you came: the followed track while you are on it, otherwise today's footprints
+  // 来た道を戻る距離：たどっている軌跡の上にいればその軌跡、外れていれば今日の足あとで数える
+  function returnPathDistance(goal) {
+    const { projectOntoTrack, withCumulative } = window.FieldAtlasGPX;
+    const track = state.tracks.find((t) => t.id === state.activeTrackId);
+    const prog = state.trackProgress;
+    if (
+      track &&
+      prog &&
+      prog.key === `${track.id}:${track.reversed ? "r" : "f"}` &&
+      prog.offTrackM <= state.alertThresholdM
+    ) {
+      const gp = projectOntoTrack(goal.lat, goal.lon, track.points, !!track.reversed, { nearestToM: prog.alongM });
+      if (gp && gp.offTrackM <= RETURN_NEAR_PATH_M) {
+        return { via: "track", m: Math.abs(gp.alongM - prog.alongM) };
+      }
+    }
+    if (state.footprints.length >= 1 && state.gpsLatLon) {
+      // Shortest way along the footprints between any place the trail passes you and any place it
+      // passes the goal (walking back on the same path, or a detour, does not count twice)
+      // 足あとが今いる所を通る位置と、戻り先を通る位置の組で、道なりがいちばん短いもの
+      // （同じ道を戻った分や寄り道を二重に数えない）
+      const here = state.gpsLatLon;
+      const pts = withCumulative([...state.footprints, here]);
+      const curPasses = projectOntoTrack(here.lat, here.lon, pts, false).allPasses;
+      const goalPasses = projectOntoTrack(goal.lat, goal.lon, pts, false).allPasses.filter(
+        (p) => p.offTrackM <= RETURN_NEAR_PATH_M
+      );
+      let best = Infinity;
+      for (const a of curPasses) {
+        for (const b of goalPasses) best = Math.min(best, Math.abs(a.alongM - b.alongM));
+      }
+      if (Number.isFinite(best)) return { via: "footprints", m: best };
+    }
+    return null;
+  }
+
+  function updateReturnHud() {
+    const hud = $("return-hud");
+    $("btn-return").classList.toggle("active", !!state.returnGoal);
+    if (!state.returnGoal) {
+      hud.classList.add("hidden");
+      return;
+    }
+    hud.classList.remove("hidden");
+    $("return-goal-name").textContent = `${state.returnGoal.label} へ`;
+
+    if (!state.gpsLatLon) {
+      $("return-path-label").textContent = "来た道で";
+      $("return-path-dist").textContent = "—";
+      $("return-straight").textContent = "現在地待ち";
+      return;
+    }
+    const { haversineM, bearingDeg, bearingLabel, formatDist } = window.FieldAtlasGPX;
+    const goal = returnGoalLatLon();
+    const here = state.gpsLatLon;
+    const d = haversineM(here.lat, here.lon, goal.lat, goal.lon);
+    $("return-straight").textContent =
+      d < 15 ? "すぐ近く" : `${formatDist(d)} ${bearingLabel(bearingDeg(here.lat, here.lon, goal.lat, goal.lon))}`;
+
+    const path = returnPathDistance(goal);
+    $("return-path-label").textContent = path
+      ? path.via === "track"
+        ? "来た道で（軌跡）"
+        : "来た道で（足あと）"
+      : "来た道で";
+    $("return-path-dist").textContent = path ? formatDist(path.m) : "—";
   }
 
   async function handleGpxFiles(e) {
@@ -1487,19 +1761,28 @@
   }
 
   async function refreshCacheUI() {
-    const { getCacheStats, enumerateTiles, estimateSizeMB, MAX_BATCH_TILES } = window.FieldAtlasTiles;
+    const { getCacheStats, estimateSizeMB, MAX_BATCH_TILES } = window.FieldAtlasTiles;
     const stats = await getCacheStats();
     $("cache-cap").textContent = String(stats.cap);
     $("cache-stats").textContent = `保存済み：${stats.count.toLocaleString()} / ${stats.cap.toLocaleString()} 枚`;
 
     const layerKey = $("cache-layer-select").value;
+    const targetBounds = state.cacheRect ? state.cacheRect.getBounds() : state.map.getBounds();
+    // Until the range is set by hand, keep 2-18 and lower only the top so it fits in one batch
+    // 手で変えるまでは 2〜18 を保ち、1 回の上限に収まらない時だけ上の端を下げる
+    let autoNote = "";
+    if (state.cacheZoomAuto) {
+      const r = window.FieldAtlasTiles.autoZoomRange(targetBounds, layerKey);
+      $("cache-zmin").value = String(r.zMin);
+      $("cache-zmax").value = String(r.zMax);
+      if (r.zMax < 18) autoNote = `（上限に収まる ${r.zMax} まで）`;
+    }
     const zMin = parseInt($("cache-zmin").value, 10) || 13;
     const zMax = parseInt($("cache-zmax").value, 10) || 15;
-    const targetBounds = state.cacheRect ? state.cacheRect.getBounds() : state.map.getBounds();
-    const urls = enumerateTiles(targetBounds, zMin, zMax, layerKey);
-    const mb = estimateSizeMB(urls.length, layerKey);
-    const over = urls.length > MAX_BATCH_TILES ? `（1回の上限 ${MAX_BATCH_TILES.toLocaleString()} 枚超過）` : "";
-    const msg = `選択四角：${urls.length.toLocaleString()} 枚（約 ${mb} MB）${over}`;
+    const count = window.FieldAtlasTiles.countTiles(targetBounds, zMin, zMax, layerKey);
+    const mb = estimateSizeMB(count, layerKey);
+    const over = count > MAX_BATCH_TILES ? `（1回の上限 ${MAX_BATCH_TILES.toLocaleString()} 枚超過）` : "";
+    const msg = `選択四角：${count.toLocaleString()} 枚（約 ${mb} MB）${over}${autoNote}`;
     $("cache-estimate").textContent = msg;
     $("cache-estimate-mini").textContent = msg;
   }
@@ -1594,6 +1877,38 @@
         setNavMode("heading_up");
       }
     });
+    $("btn-return").addEventListener("click", toggleReturn);
+    $("btn-return-end").addEventListener("click", () => {
+      if (state.returnGoal) toggleReturn();
+    });
+    $("btn-footprints-gpx").addEventListener("click", () => {
+      const pts = state.footprints;
+      if (pts.length < 2) return showToast("書き出す足あとがありません");
+      const d = new Date(pts[0].t);
+      const pad = (n) => String(n).padStart(2, "0");
+      const day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      downloadText(
+        `field_atlas_footprints_${day}.gpx`,
+        window.FieldAtlasGPX.pointsToTrackGpx(`足あと ${day}`, pts),
+        "application/gpx+xml"
+      );
+    });
+    $("btn-footprints-clear").addEventListener("click", () => {
+      if (state.footprints.length === 0) return;
+      if (!window.confirm("今日の足あとを消しますか？")) return;
+      state.footprints = [];
+      renderFootprints();
+      saveFootprintsNow();
+      updateReturnHud();
+      showToast("足あとを消しました", 1800);
+    });
+    // iOS may drop the page in the background: save the footprints when it is hidden
+    // iOS は裏に回ったページを閉じることがあるので、隠れたときに足あとを保存する
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") saveFootprintsNow();
+    });
+    window.addEventListener("pagehide", () => saveFootprintsNow());
+
     $("btn-add-pin-here").addEventListener("click", () => {
       const pt = state.gpsLatLon
         ? { lat: state.gpsLatLon.lat, lon: state.gpsLatLon.lon }
@@ -1608,8 +1923,12 @@
         setActiveTab(name);
         closeAllSheets();
         if (name === "pins") $("pins-sheet").classList.remove("hidden");
-        if (name === "tracks") $("tracks-sheet").classList.remove("hidden");
+        if (name === "tracks") {
+          $("tracks-sheet").classList.remove("hidden");
+          updateFootprintStats();
+        }
         if (name === "offline") {
+          state.cacheZoomAuto = true;
           $("offline-sheet").classList.remove("hidden");
           showCacheRect(true);
           refreshCacheUI();
@@ -1757,10 +2076,15 @@
     });
     $("btn-start-cache-mini").addEventListener("click", startTilePrecache);
     $("cache-layer-select").addEventListener("change", refreshCacheUI);
-    $("cache-zmin").addEventListener("change", refreshCacheUI);
-    $("cache-zmax").addEventListener("change", refreshCacheUI);
+    const setZoomByHand = () => {
+      state.cacheZoomAuto = false;
+      refreshCacheUI();
+    };
+    $("cache-zmin").addEventListener("change", setZoomByHand);
+    $("cache-zmax").addEventListener("change", setZoomByHand);
     document.querySelectorAll("[data-zmin][data-zmax]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        state.cacheZoomAuto = false;
         $("cache-zmin").value = btn.dataset.zmin;
         $("cache-zmax").value = btn.dataset.zmax;
         refreshCacheUI();
@@ -1792,17 +2116,21 @@
     initMap();
     bindEvents();
 
-    const [pins, tracks, lastView, threshold, showOverlay, fabSide] = await Promise.all([
+    const [pins, tracks, lastView, threshold, showOverlay, fabSide, footprints, returnGoal] = await Promise.all([
       window.FieldAtlasDB.listPins(),
       window.FieldAtlasDB.listTracks(),
       window.FieldAtlasDB.getSetting("lastView", null),
       window.FieldAtlasDB.getSetting("alertThresholdM", 30),
       window.FieldAtlasDB.getSetting("showCompassOverlay", false),
       window.FieldAtlasDB.getSetting("fabSide", "left"),
+      window.FieldAtlasDB.getSetting("footprints", []),
+      window.FieldAtlasDB.getSetting("returnGoal", null),
     ]);
 
     state.pins = pins;
     state.tracks = tracks;
+    state.footprints = Array.isArray(footprints) ? footprints : [];
+    state.returnGoal = returnGoal;
     state.alertThresholdM = threshold;
     state.showCompassOverlay = !!showOverlay;
     $("alert-threshold-input").value = String(threshold);
@@ -1816,6 +2144,8 @@
     renderAllPins();
     renderTracksOnMap();
     renderTracksList();
+    renderFootprints();
+    updateReturnHud();
 
     // Start the GPS watch on launch and center on the current location (asks for permission if not
     // yet decided; skipped only when denied). 起動時に現在地の監視を始めて真ん中に出す
