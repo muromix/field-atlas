@@ -818,6 +818,88 @@ input, textarea {
   margin-top: 2px;
 }
 
+/* Day folders / 日ごとのフォルダ */
+.fa-folder {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.fa-folder-head {
+  display: flex;
+  align-items: center;
+  background: var(--card);
+  padding-right: 11px;
+}
+
+.fa-folder-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 6px 8px 6px 12px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fa-folder-arrow {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.fa-folder-name {
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.fa-folder-count {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.fa-folder-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0 8px 8px;
+}
+
+.fa-folder-body .fa-list-item {
+  border-right: 0;
+  border-radius: 10px 0 0 10px;
+}
+
+.fa-folder.off .fa-folder-body,
+.fa-folder.off .fa-folder-name {
+  opacity: 0.5;
+}
+
+.fa-eye-btn {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--text);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.fa-eye-btn.off {
+  border-color: var(--border);
+  background: none;
+  color: var(--muted);
+}
+
 /* Bottom Tab Bar / 下部タブバー */
 .fa-tabbar {
   position: absolute;

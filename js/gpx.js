@@ -96,6 +96,7 @@
           name: el.querySelector("name")?.textContent?.trim() || "",
           desc: el.querySelector("desc")?.textContent?.trim() || "",
           type: el.querySelector("type")?.textContent?.trim() || "",
+          time: el.querySelector("time")?.textContent?.trim() || null,
         };
       })
       .filter(Boolean);

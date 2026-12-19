@@ -19,6 +19,8 @@ Standalone HTTPS Progressive Web App (PWA) for wild-bird photography field navig
    - Live GPS dot + accuracy circle, `方角をオン` compass permission button, Follow / Heading-Up toggle, 4 GSI layers (`std`, `pale`, `seamlessphoto`, `hillshademap`), and permanent attribution.
 2. **Photo Pins / 写真付きのポイント**
    - 5 pin types (`shooting`, `bird`, `parking`, `trailhead`, `next_try`), tap-and-hold or current-GPS placement, drag-lock (`位置を直す` opt-in), in-page camera/photo picker, and JSON/GPX export for PC `Field_Atlas`.
+   - Day folders in the `ピン` tab: photos, pins and GPX routes grouped by day. `👁` shows or hides a folder, a route or a single photo on the map without deleting it; folder and item choices are kept separately. A pin taken while a route was recorded goes with that route's day. Parking and trailhead pins stay in `いつも使う場所`. What guidance is using stays on the map until guidance ends.
+   - 「ピン」タブは日ごとのフォルダ。写真・ピン・GPX のルートを日でまとめ、`👁` でフォルダごと・1 件ごとに地図へ出す・隠すを選ぶ（消えない。フォルダと 1 件ずつの選択は別に覚える）。ルートの記録中のピンはそのルートの日に入る。駐車と入口は「いつも使う場所」。案内に使っているものは、案内が終わるまで地図に出したまま。
 3. **Follow Previous Track / 前の軌跡をたどる**
    - Load `.gpx` from iPhone Files (`ファイル`), view along-track progress & remaining distance, distance from track (`軌跡から ○ m`), off-track color alert, and remaining distance to a selected target pin.
 4. **External Map Handoff / 外の地図への受け渡し**

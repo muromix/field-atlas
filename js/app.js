@@ -56,6 +56,14 @@
     draftPhotoDataUrl: null,
     moveUnlocked: false,
 
+    // Day folders: what is hidden on this phone's map. Kept apart from the pins and tracks,
+    // so folder and item choices do not overwrite each other.
+    // 日ごとのフォルダ：この端末の地図で隠すもの。ピンや軌跡とは別に持ち、フォルダと 1 件ずつの選択も分ける
+    hiddenItems: new Set(), // "pin:<id>" | "track:<id>"
+    hiddenFolders: new Set(), // folder keys / フォルダのキー
+    openFolders: null, // null until the user opens or closes one / 自分で開け閉めするまで null
+    peekPinId: null, // a hidden pin shown only while it is open / 開いている間だけ出す、隠し中のピン
+
     // Tracks / 軌跡
     tracks: [],
     trackLayers: new Map(),
@@ -102,6 +110,10 @@
   function closeAllSheets() {
     document.querySelectorAll(".fa-sheet").forEach((s) => s.classList.add("hidden"));
     hideCacheRect();
+    if (state.peekPinId) {
+      state.peekPinId = null;
+      renderPinMarkers();
+    }
   }
 
   function setActiveTab(tabName) {
@@ -262,14 +274,7 @@
     // 手で動かしたら追従だけ止め、地図の角度はそのまま保つ。指の下で北向きに戻す（大きさも変わる）と
     // 地図が別の場所へ飛んでいた。追従へは 🧭・現在地ボタンで戻る
     state.map.on("dragstart", () => {
-      state.startupCenterUntil = 0; // user took over / 自分で動かしたら起動時の真ん中合わせをやめる
-      if (state.navMode !== "free") {
-        if (state.navMode === "heading_up") state.heldRotationDeg = mapRotationDeg();
-        state.navMode = "free";
-        $("btn-heading-mode").classList.remove("active");
-        $("btn-gps").classList.remove("active");
-        updateCompassOverlay();
-      }
+      stopFollowing();
     });
 
     // One-handed touch zoom on iOS Safari:
@@ -899,6 +904,17 @@
     return L.point(v.x * Math.cos(a) - v.y * Math.sin(a), v.x * Math.sin(a) + v.y * Math.cos(a));
   }
 
+  // Stop following the current location; the map keeps its angle / 現在地の追従をやめる（地図の角度は保つ）
+  function stopFollowing() {
+    state.startupCenterUntil = 0; // user took over / 自分で動かしたら起動時の真ん中合わせをやめる
+    if (state.navMode === "free") return;
+    if (state.navMode === "heading_up") state.heldRotationDeg = mapRotationDeg();
+    state.navMode = "free";
+    $("btn-heading-mode").classList.remove("active");
+    $("btn-gps").classList.remove("active");
+    updateCompassOverlay();
+  }
+
   // Back to north-up before using the visible area: the rotated map is larger than the screen
   // 見えている範囲を使う前に北向きへ戻す（回した地図は画面より大きく、範囲が広く出る）
   function releaseHeldRotation() {
@@ -1008,64 +1024,260 @@
     state.pinMarkers.set(pin.id, marker);
   }
 
-  function renderAllPins() {
+  function renderPinMarkers() {
     for (const m of state.pinMarkers.values()) {
       state.map.removeLayer(m);
     }
     state.pinMarkers.clear();
     for (const pin of state.pins) {
-      createPinMarker(pin);
+      if (isPinOnMap(pin)) createPinMarker(pin);
     }
-    renderPinsList();
+  }
+
+  function renderAllPins() {
+    renderPinMarkers();
+    renderLibrary();
     if (state.returnGoal) updateReturnHud(); // the goal pin may have moved / 戻り先のピンが動いたかもしれない
   }
 
-  function renderPinsList() {
-    const list = $("pins-list");
-    if (state.pins.length === 0) {
-      list.innerHTML = `<div class="fa-hint">保存されたピンはまだありません。</div>`;
-      return;
-    }
-    const sorted = state.pins.slice().sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
-    list.innerHTML = sorted
-      .map((p) => {
-        const meta = PIN_META[p.pinType] || PIN_META.shooting;
-        const thumb = p.photoDataUrl
-          ? `<img class="fa-list-thumb" src="${p.photoDataUrl}" alt="写真" data-photo-pin-id="${p.id}" />`
-          : `<div class="fa-list-thumb fa-list-thumb-none">写真なし</div>`;
-        return `
-          <div class="fa-list-item" data-pin-id="${p.id}">
-            ${thumb}
-            <div class="fa-list-main">
-              <div class="fa-list-title">${meta.icon} ${escapeHtml(p.title)}</div>
-              <div class="fa-list-sub">${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}${p.memo ? " ・ " + escapeHtml(p.memo) : ""}</div>
-            </div>
-            <button type="button" class="fa-mini-btn">開く</button>
-          </div>
-        `;
-      })
-      .join("");
-
-    list.querySelectorAll(".fa-list-thumb[data-photo-pin-id]").forEach((img) => {
-      img.addEventListener("click", (e) => {
-        e.stopPropagation(); // the photo opens big; the rest of the row opens the pin / 写真は大きく、行のほかの所はピンを開く
-        const pin = state.pins.find((x) => x.id === img.dataset.photoPinId);
-        if (pin) openPhotoViewer(pin.photoDataUrl, pin.title);
-      });
-    });
-
-    list.querySelectorAll(".fa-list-item").forEach((row) => {
-      row.addEventListener("click", () => {
-        const pin = state.pins.find((x) => x.id === row.dataset.pinId);
-        if (!pin) return;
-        state.map.setView([pin.lat, pin.lon], Math.max(state.map.getZoom(), 15));
-        openEditPinSheet(pin.id);
-      });
-    });
+  // ------------------------------------------------------------------
+  // Day folders: show / hide on the map / 日ごとのフォルダ（地図に出す・隠す）
+  // ------------------------------------------------------------------
+  function isPinSelected(pin) {
+    return (
+      !state.hiddenItems.has(`pin:${pin.id}`) &&
+      !state.hiddenFolders.has(window.FieldAtlasLibrary.pinFolderKey(pin, state.tracks))
+    );
   }
 
-  function openPhotoViewer(src, caption) {
+  function isTrackSelected(track) {
+    return (
+      !state.hiddenItems.has(`track:${track.id}`) &&
+      !state.hiddenFolders.has(window.FieldAtlasLibrary.trackFolderKey(track))
+    );
+  }
+
+  // What guidance is using stays on the map even when hidden / 案内に使っているものは、隠していても地図に出す
+  function isPinInUse(pin) {
+    return pin.id === state.targetPinId || (state.returnGoal?.kind === "pin" && state.returnGoal.pinId === pin.id);
+  }
+
+  function isPinOnMap(pin) {
+    return isPinSelected(pin) || isPinInUse(pin) || pin.id === state.peekPinId;
+  }
+
+  function isTrackOnMap(track) {
+    return isTrackSelected(track) || track.id === state.activeTrackId;
+  }
+
+  function saveVisibility() {
+    window.FieldAtlasDB
+      .setSetting("visibility", { items: [...state.hiddenItems], folders: [...state.hiddenFolders] })
+      .catch(() => showToast("表示の選択を保存できませんでした"));
+  }
+
+  function applyVisibility() {
+    saveVisibility();
+    renderAllPins();
+    renderTracksOnMap();
+  }
+
+  function forgetVisibility(itemKey) {
+    if (state.hiddenItems.delete(itemKey)) saveVisibility();
+  }
+
+  function flip(set, key) {
+    if (!set.delete(key)) set.add(key);
+  }
+
+  function getFolders() {
+    return window.FieldAtlasLibrary.buildFolders(state.pins, state.tracks);
+  }
+
+  function toggleFolderVisible(key) {
+    flip(state.hiddenFolders, key);
+    applyVisibility();
+    const folder = getFolders().find((f) => f.key === key);
+    if (!folder || !state.hiddenFolders.has(key)) return;
+    const inUse = folder.pins.some(isPinInUse) || folder.tracks.some((t) => t.id === state.activeTrackId);
+    if (inUse) showToast("案内に使っているものは、案内が終わるまで地図に出しておきます", 3500);
+  }
+
+  function toggleItemVisible(itemKey, folderKey) {
+    flip(state.hiddenItems, itemKey);
+    applyVisibility();
+    const [kind, id] = [itemKey.slice(0, itemKey.indexOf(":")), itemKey.slice(itemKey.indexOf(":") + 1)];
+    if (state.hiddenItems.has(itemKey)) {
+      const pin = kind === "pin" && state.pins.find((p) => p.id === id);
+      if (kind === "track" ? id === state.activeTrackId : pin && isPinInUse(pin)) {
+        showToast("案内に使っているので、案内が終わるまで地図に出しておきます", 3500);
+      }
+    } else if (state.hiddenFolders.has(folderKey)) {
+      showToast("フォルダが隠し中です。フォルダの 👁 も押すと地図に出ます", 3500);
+    }
+  }
+
+  function setAllVisible(visible) {
+    state.hiddenFolders = new Set(visible ? [] : getFolders().map((f) => f.key));
+    if (visible) state.hiddenItems.clear();
+    applyVisibility();
+    showToast(visible ? "すべて地図に出しました" : "すべて地図から隠しました", 1800);
+  }
+
+  function eyeButton(attrs, shown, name) {
+    const label = `${name}を地図に${shown ? "出しています" : "出していません"}`;
+    return `<button type="button" class="fa-eye-btn ${shown ? "" : "off"}" ${attrs}
+      aria-pressed="${shown}" aria-label="${escapeHtml(label)}">${shown ? "👁" : "－"}</button>`;
+  }
+
+  function isFolderOpen(folder, folders) {
+    if (state.openFolders) return state.openFolders.has(folder.key);
+    // At first: the newest day and the places / 初めは、いちばん新しい日と「いつも使う場所」
+    return folder === folders[0] || folder.key === window.FieldAtlasLibrary.PLACES_KEY;
+  }
+
+  function toggleFolderOpen(key) {
+    const folders = getFolders();
+    if (!state.openFolders) {
+      state.openFolders = new Set(folders.filter((f) => isFolderOpen(f, folders)).map((f) => f.key));
+    }
+    flip(state.openFolders, key);
+    renderLibrary();
+  }
+
+  function libraryTrackRow(t) {
+    const active = t.id === state.activeTrackId;
+    return `
+      <div class="fa-list-item ${active ? "active" : ""}" data-track-id="${escapeHtml(t.id)}">
+        <div class="fa-list-main">
+          <div class="fa-list-title">🥾 ${escapeHtml(t.name)}</div>
+          <div class="fa-list-sub">ルート ${window.FieldAtlasGPX.formatDist(t.totalDistM)}${active ? " ・ 案内中" : ""}</div>
+        </div>
+        ${eyeButton(`data-eye-item="track:${escapeHtml(t.id)}"`, !state.hiddenItems.has(`track:${t.id}`), t.name)}
+      </div>`;
+  }
+
+  function libraryPinRow(p, folderKey) {
+    const meta = PIN_META[p.pinType] || PIN_META.shooting;
+    const thumb = p.photoDataUrl
+      ? `<img class="fa-list-thumb" src="${escapeHtml(p.photoDataUrl)}" alt="写真" loading="lazy" />`
+      : `<div class="fa-list-thumb fa-list-thumb-none">写真なし</div>`;
+    const ms = window.FieldAtlasLibrary.toMs(p.createdAt);
+    const isDay = folderKey !== window.FieldAtlasLibrary.PLACES_KEY;
+    const time = isDay && ms != null
+      ? new Date(ms).toLocaleTimeString("ja-JP", { hour: "numeric", minute: "2-digit" })
+      : "";
+    const sub = [time, p.memo].filter(Boolean).join(" ・ ");
+    return `
+      <div class="fa-list-item" data-pin-id="${escapeHtml(p.id)}">
+        ${thumb}
+        <div class="fa-list-main">
+          <div class="fa-list-title">${meta.icon} ${escapeHtml(p.title)}</div>
+          <div class="fa-list-sub">${escapeHtml(sub)}</div>
+        </div>
+        ${eyeButton(`data-eye-item="pin:${escapeHtml(p.id)}"`, !state.hiddenItems.has(`pin:${p.id}`), p.title)}
+      </div>`;
+  }
+
+  function renderLibrary() {
+    const list = $("pins-list");
+    const folders = getFolders();
+    $("library-all-row").classList.toggle("hidden", folders.length === 0);
+    if (folders.length === 0) {
+      list.innerHTML = `<div class="fa-hint">保存されたピンとルートはまだありません。</div>`;
+      return;
+    }
+    list.innerHTML = folders
+      .map((f) => {
+        const open = isFolderOpen(f, folders);
+        const shown = !state.hiddenFolders.has(f.key);
+        const photos = f.pins.filter((p) => p.photoDataUrl).length;
+        const counts = [
+          ["写真", photos],
+          ["写真なしのピン", f.pins.length - photos],
+          ["ルート", f.tracks.length],
+        ]
+          .filter(([, n]) => n > 0)
+          .map(([name, n]) => `${name} ${n}`)
+          .join("・");
+        // Closed folders hold no rows, so many photos stay light / 閉じたフォルダは中身を作らず、写真が多くても軽くする
+        const body = open
+          ? `<div class="fa-folder-body">${f.tracks.map(libraryTrackRow).join("")}${f.pins
+              .map((p) => libraryPinRow(p, f.key))
+              .join("")}</div>`
+          : "";
+        return `
+          <div class="fa-folder ${shown ? "" : "off"}" data-folder="${f.key}">
+            <div class="fa-folder-head">
+              <button type="button" class="fa-folder-toggle" aria-expanded="${open}">
+                <span class="fa-folder-arrow">${open ? "▼" : "▶"}</span>
+                <span class="fa-folder-name">${f.label}</span>
+                <span class="fa-folder-count">${counts}${shown ? "" : "（隠し中）"}</span>
+              </button>
+              ${eyeButton("data-eye-folder", shown, f.label)}
+            </div>
+            ${body}
+          </div>`;
+      })
+      .join("");
+  }
+
+  function handleLibraryClick(e) {
+    const folderKey = e.target.closest(".fa-folder")?.dataset.folder;
+    if (!folderKey) return;
+    const eye = e.target.closest(".fa-eye-btn");
+    if (eye) {
+      if (eye.dataset.eyeItem) toggleItemVisible(eye.dataset.eyeItem, folderKey);
+      else toggleFolderVisible(folderKey);
+      return;
+    }
+    if (e.target.closest(".fa-folder-toggle")) {
+      toggleFolderOpen(folderKey);
+      return;
+    }
+    const row = e.target.closest(".fa-list-item");
+    if (!row) return;
+    if (row.dataset.trackId) {
+      selectActiveTrack(row.dataset.trackId, true);
+      closeAllSheets();
+      setActiveTab("map");
+      return;
+    }
+    const pin = state.pins.find((x) => x.id === row.dataset.pinId);
+    if (!pin) return;
+    // The photo opens big; the rest of the row opens the pin / 写真は大きく、行のほかの所はピンを開く
+    if (e.target.closest("img.fa-list-thumb")) {
+      openPhotoViewer(pin.photoDataUrl, pin.title, pin.id);
+      return;
+    }
+    state.map.setView([pin.lat, pin.lon], Math.max(state.map.getZoom(), 15));
+    openEditPinSheet(pin.id);
+  }
+
+  // Show a hidden pin for now, until another sheet opens or closes
+  // 隠し中のピンを、次に欄を開け閉めするまでだけ出す
+  function peekPin(pin) {
+    if (state.pinMarkers.has(pin.id)) return;
+    state.peekPinId = pin.id;
+    createPinMarker(pin);
+  }
+
+  function showViewerPinOnMap() {
+    const pin = state.pins.find((p) => p.id === state.viewerPinId);
+    closePhotoViewer();
+    if (!pin) return;
+    closeAllSheets();
+    setActiveTab("map");
+    stopFollowing();
+    state.map.setView([pin.lat, pin.lon], Math.max(state.map.getZoom(), 15));
+    if (!isPinOnMap(pin)) showToast("隠し中のピンを、いまだけ出しています");
+    peekPin(pin);
+  }
+
+  function openPhotoViewer(src, caption, pinId = null) {
     if (!src) return;
+    state.viewerPinId = pinId;
+    $("btn-viewer-map").classList.toggle("hidden", !pinId);
     $("photo-viewer-img").src = src;
     $("photo-viewer-caption").textContent = caption || "";
     $("photo-viewer").classList.remove("hidden");
@@ -1130,6 +1342,7 @@
     const pin = state.pins.find((p) => p.id === pinId);
     if (!pin) return;
     closeAllSheets();
+    peekPin(pin);
 
     state.editingPinId = pin.id;
     state.draftLatLon = { lat: pin.lat, lon: pin.lon };
@@ -1216,7 +1429,7 @@
       await window.FieldAtlasDB.savePin(pin);
       renderAllPins();
       closeAllSheets();
-      showToast("ピンを保存しました");
+      showToast(isPinOnMap(pin) ? "ピンを保存しました" : "ピンを保存しました（フォルダが隠し中なので地図には出ません）");
     }
   }
 
@@ -1229,6 +1442,7 @@
       updateTrackHud();
     }
     await window.FieldAtlasDB.deletePin(id);
+    forgetVisibility(`pin:${id}`);
     renderAllPins();
     closeAllSheets();
     showToast("ピンを削除しました");
@@ -1296,7 +1510,7 @@
     state.trackLayers.clear();
 
     state.tracks.forEach((t, idx) => {
-      if (!t.points || t.points.length < 2) return;
+      if (!t.points || t.points.length < 2 || !isTrackOnMap(t)) return;
       const isActive = t.id === state.activeTrackId;
       const color = isActive ? "#38bdf8" : TRACK_COLORS[idx % TRACK_COLORS.length];
       const poly = L.polyline(
@@ -1313,6 +1527,7 @@
   }
 
   function renderTracksList() {
+    renderLibrary(); // the day folders list the tracks too / 日ごとのフォルダにもルートが並ぶ
     const list = $("tracks-list");
     if (state.tracks.length === 0) {
       list.innerHTML = `<div class="fa-hint">読み込まれた GPX 軌跡はまだありません。Apple Watch や他アプリで書き出した <code>.gpx</code> を選んでください。</div>`;
@@ -1352,6 +1567,8 @@
           state.targetPinId = null;
         }
         await window.FieldAtlasDB.deleteTrack(id);
+        forgetVisibility(`track:${id}`);
+        renderPinMarkers(); // pins may move to another folder / ピンの入るフォルダが変わることがある
         renderTracksOnMap();
         renderTracksList();
         updateTrackHud();
@@ -1576,6 +1793,7 @@
   function toggleReturn() {
     if (state.returnGoal) {
       state.returnGoal = null;
+      renderPinMarkers();
       window.FieldAtlasDB.setSetting("returnGoal", null).catch(() => {});
       updateReturnHud();
       showToast("帰るをやめました", 1800);
@@ -1587,6 +1805,7 @@
       return;
     }
     state.returnGoal = goal;
+    renderPinMarkers();
     window.FieldAtlasDB.setSetting("returnGoal", goal).catch(() => {});
     startGpsWatch(false);
     updateReturnHud();
@@ -1697,7 +1916,7 @@
               lat: w.lat,
               lon: w.lon,
               photoDataUrl: null,
-              createdAt: new Date().toISOString(),
+              createdAt: w.time || new Date().toISOString(),
             };
             state.pins.push(pin);
             await window.FieldAtlasDB.savePin(pin);
@@ -1710,6 +1929,7 @@
     }
 
     if (added > 0) {
+      renderPinMarkers(); // pins may move to the new track's folder / ピンの入るフォルダが変わることがある
       renderTracksOnMap();
       renderTracksList();
       selectActiveTrack(state.activeTrackId, true);
@@ -2032,12 +2252,21 @@
       openPhotoViewer(state.draftPhotoDataUrl, $("pin-title-input").value.trim());
     });
     $("photo-viewer").addEventListener("click", closePhotoViewer);
+    $("btn-viewer-map").addEventListener("click", (e) => {
+      e.stopPropagation();
+      showViewerPinOnMap();
+    });
+    // Day folders / 日ごとのフォルダ
+    $("pins-list").addEventListener("click", handleLibraryClick);
+    $("btn-show-all").addEventListener("click", () => setAllVisible(true));
+    $("btn-hide-all").addEventListener("click", () => setAllVisible(false));
     $("btn-toggle-move").addEventListener("click", togglePinMoveLock);
     $("btn-save-pin").addEventListener("click", saveCurrentPin);
     $("btn-delete-pin").addEventListener("click", deleteCurrentPin);
     $("btn-target-pin").addEventListener("click", () => {
       state.targetPinId = state.editingPinId;
       closeAllSheets();
+      renderPinMarkers();
       updateTrackHud();
       showToast("軌跡上の目的地に設定しました");
     });
@@ -2101,12 +2330,14 @@
     $("btn-stop-track").addEventListener("click", () => {
       state.activeTrackId = null;
       state.targetPinId = null;
+      renderPinMarkers();
       renderTracksOnMap();
       renderTracksList();
       updateTrackHud();
     });
     $("btn-clear-target").addEventListener("click", () => {
       state.targetPinId = null;
+      renderPinMarkers();
       updateTrackHud();
     });
     $("alert-threshold-input").addEventListener("change", async (e) => {
@@ -2182,7 +2413,7 @@
     initMap();
     bindEvents();
 
-    const [pins, tracks, lastView, threshold, showOverlay, fabSide, footprints, returnGoal] = await Promise.all([
+    const [pins, tracks, lastView, threshold, showOverlay, fabSide, footprints, returnGoal, visibility] = await Promise.all([
       window.FieldAtlasDB.listPins(),
       window.FieldAtlasDB.listTracks(),
       window.FieldAtlasDB.getSetting("lastView", null),
@@ -2191,12 +2422,15 @@
       window.FieldAtlasDB.getSetting("fabSide", "left"),
       window.FieldAtlasDB.getSetting("footprints", []),
       window.FieldAtlasDB.getSetting("returnGoal", null),
+      window.FieldAtlasDB.getSetting("visibility", null),
     ]);
 
     state.pins = pins;
     state.tracks = tracks;
     state.footprints = Array.isArray(footprints) ? footprints : [];
     state.returnGoal = returnGoal;
+    state.hiddenItems = new Set(visibility?.items || []);
+    state.hiddenFolders = new Set(visibility?.folders || []);
     state.alertThresholdM = threshold;
     state.showCompassOverlay = !!showOverlay;
     $("alert-threshold-input").value = String(threshold);
