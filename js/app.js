@@ -43,6 +43,7 @@
     headingDeg: null,
     smoothHeadingDeg: null,
     slideScale: 1,
+    heldRotationDeg: null, // map angle kept after a drag ends heading-up / 手で動かした後も保つ地図の角度
     showCompassOverlay: false,
     preferHeadingUp: false,
     navMode: "free", // "free" | "follow" | "heading_up"
@@ -187,6 +188,28 @@
     }
     L.control.layers(layerMap, {}, { position: "topright" }).addTo(state.map);
     L.control.scale({ imperial: false, position: "bottomright" }).addTo(state.map);
+    // Leaflet does not know the map is rotated by CSS: give it positions and drags in map directions.
+    // Leaflet は CSS の回転を知らないので、指の位置と動きを地図の向きに直して渡す
+    const plainContainerPoint = state.map.mouseEventToContainerPoint;
+    state.map.mouseEventToContainerPoint = function (e) {
+      if (mapRotationDeg() === 0) return plainContainerPoint.call(this, e);
+      const vr = document.querySelector(".fa-map-viewport").getBoundingClientRect();
+      const fromCenter = L.point(e.clientX - vr.left - vr.width / 2, e.clientY - vr.top - vr.height / 2);
+      return screenToMapVector(fromCenter).divideBy(state.slideScale).add(this.getSize().divideBy(2));
+    };
+    const plainDragUpdate = L.Draggable.prototype._updatePosition;
+    L.Draggable.include({
+      _updatePosition() {
+        if (mapRotationDeg() !== 0) {
+          const ev = this._lastEvent;
+          const t = ev.touches && ev.touches.length ? ev.touches[0] : ev;
+          const moved = L.point(t.clientX, t.clientY).subtract(this._startPoint);
+          this._newPos = this._startPos.add(screenToMapVector(moved).divideBy(state.slideScale));
+        }
+        plainDragUpdate.call(this);
+      },
+    });
+
     // Handle for automated tests (tests/test_field_atlas_pwa.py) / 自動テスト用の参照
     window.__faMap = state.map;
 
@@ -234,21 +257,17 @@
       openNewPinSheet(e.latlng.lat, e.latlng.lng);
     });
 
-    // Break follow mode on manual drag without resizing mid-drag (prevents position jump)
-    // 手動ドラッグ開始時は追従だけ止め、サイズ戻しはドラッグ終了時に行って位置飛びを防止
+    // A manual drag only ends following. The map keeps its angle: turning back to north (and resizing)
+    // under the finger made the map jump somewhere else. 🧭 / 📍 return to following.
+    // 手で動かしたら追従だけ止め、地図の角度はそのまま保つ。指の下で北向きに戻す（大きさも変わる）と
+    // 地図が別の場所へ飛んでいた。追従へは 🧭・現在地ボタンで戻る
     state.map.on("dragstart", () => {
       state.startupCenterUntil = 0; // user took over / 自分で動かしたら起動時の真ん中合わせをやめる
       if (state.navMode !== "free") {
+        if (state.navMode === "heading_up") state.heldRotationDeg = mapRotationDeg();
         state.navMode = "free";
         $("btn-heading-mode").classList.remove("active");
         $("btn-gps").classList.remove("active");
-      }
-    });
-
-    state.map.on("dragend", () => {
-      const vp = document.querySelector(".fa-map-viewport");
-      if (state.navMode === "free" && vp.classList.contains("heading-up")) {
-        applyMapRotation();
         updateCompassOverlay();
       }
     });
@@ -311,7 +330,7 @@
         // 起点は指を置いた位置（揺れのしきい値を越えた位置ではない）
         const [o1, o2] = twoFingerOrigin;
         const o = { a: { clientX: o1.x, clientY: o1.y }, b: { clientX: o2.x, clientY: o2.y } };
-        const around = state.navMode === "free" && !mapEl.style.transform.includes("rotate");
+        const around = state.navMode === "free";
         const z0 = map.getZoom();
         pinch = {
           z0,
@@ -319,7 +338,7 @@
           around,
           // latlng under the fingers at the start (map is unscaled here: CSS scale is 1)
           anchor: around
-            ? map.unproject(map.project(map.getCenter(), z0).add(midOf(o.a, o.b).subtract(screenCenter)), z0)
+            ? map.unproject(map.project(map.getCenter(), z0).add(screenToMapVector(midOf(o.a, o.b).subtract(screenCenter))), z0)
             : null,
           target: z0,
           center: map.getCenter(),
@@ -332,7 +351,8 @@
       if (pinch.around) {
         // Center that keeps the anchor under the fingers at the target zoom
         // 目標の倍率で、押し始めに指の下にあった地点が今の指の下に来る中心
-        pinch.center = map.unproject(map.project(pinch.anchor, target).subtract(mid.subtract(screenCenter)), target);
+        const offset = screenToMapVector(mid.subtract(screenCenter));
+        pinch.center = map.unproject(map.project(pinch.anchor, target).subtract(offset), target);
         liveZoomMove(pinch.center, level);
       } else if (level !== map.getZoom()) {
         liveZoomMove(pinch.center, level);
@@ -764,15 +784,11 @@
     const degText = $("compass-deg-text");
     const h = state.smoothHeadingDeg != null ? state.smoothHeadingDeg : 0;
 
-    if (state.navMode === "heading_up") {
-      // In Heading-Up, rotate the 360° dial so red N aligns with true North on the rotated map
-      dial.setAttribute("transform", `rotate(${(-h).toFixed(1)} 140 140)`);
-      needle.setAttribute("transform", "rotate(0 140 140)");
-    } else {
-      // In North-Up, keep N at top and rotate the blue pointer to the facing heading
-      dial.setAttribute("transform", "rotate(0 140 140)");
-      needle.setAttribute("transform", `rotate(${h.toFixed(1)} 140 140)`);
-    }
+    // The dial turns with the map so red N is true North; the blue pointer shows the facing heading
+    // (straight up in heading-up). 盤は地図と一緒に回り、針は向いている方角を指す
+    const rot = mapRotationDeg();
+    dial.setAttribute("transform", `rotate(${rot.toFixed(1)} 140 140)`);
+    needle.setAttribute("transform", `rotate(${(h + rot).toFixed(1)} 140 140)`);
 
     if (state.smoothHeadingDeg != null) {
       const disp = (((state.smoothHeadingDeg % 360) + 360) % 360).toFixed(1);
@@ -872,11 +888,30 @@
 
   // Rotation (heading-up) + temporary 1-finger slide scale, combined so neither overwrites the other
   // 方角の回転と 1 本指スライド中の拡大率を 1 つにまとめる（片方がもう片方を消さないように）
+  function mapRotationDeg() {
+    if (state.navMode === "heading_up") return state.smoothHeadingDeg != null ? -state.smoothHeadingDeg : 0;
+    return state.heldRotationDeg ?? 0;
+  }
+
+  // Screen direction -> direction on the rotated map / 画面上の向きを、回った地図の上の向きに直す
+  function screenToMapVector(v) {
+    const a = (-mapRotationDeg() * Math.PI) / 180;
+    return L.point(v.x * Math.cos(a) - v.y * Math.sin(a), v.x * Math.sin(a) + v.y * Math.cos(a));
+  }
+
+  // Back to north-up before using the visible area: the rotated map is larger than the screen
+  // 見えている範囲を使う前に北向きへ戻す（回した地図は画面より大きく、範囲が広く出る）
+  function releaseHeldRotation() {
+    if (state.heldRotationDeg == null) return;
+    state.heldRotationDeg = null;
+    applyMapRotation();
+    updateCompassOverlay();
+  }
+
   function buildMapTransform() {
     const parts = [];
-    if (state.navMode === "heading_up") {
-      const rot = state.smoothHeadingDeg != null ? -state.smoothHeadingDeg : 0;
-      parts.push(`rotate(${rot.toFixed(1)}deg)`);
+    if (state.navMode === "heading_up" || state.heldRotationDeg != null) {
+      parts.push(`rotate(${mapRotationDeg().toFixed(1)}deg)`);
     }
     if (state.slideScale !== 1) parts.push(`scale(${state.slideScale.toFixed(4)})`);
     return parts.join(" ");
@@ -885,7 +920,7 @@
   function applyMapRotation() {
     const vp = document.querySelector(".fa-map-viewport");
     const mapEl = $("map");
-    const isHU = state.navMode === "heading_up";
+    const isHU = state.navMode === "heading_up" || state.heldRotationDeg != null;
     const wasHU = vp.classList.contains("heading-up");
 
     if (isHU) {
@@ -915,6 +950,7 @@
       if (!ok) return;
     }
     state.navMode = mode;
+    state.heldRotationDeg = null;
     const btnH = $("btn-heading-mode");
     const btnG = $("btn-gps");
 
@@ -1330,6 +1366,7 @@
     updateTrackHud();
 
     if (fit) {
+      releaseHeldRotation();
       const layer = state.trackLayers.get(trackId);
       if (layer) state.map.fitBounds(layer.getBounds(), { padding: [36, 36] });
     }
@@ -1724,6 +1761,7 @@
   function showCacheRect(resetToView = false) {
     if (state.cacheRect && !resetToView) return;
     hideCacheRect();
+    releaseHeldRotation();
 
     const bounds = getVisibleUpperBounds();
     state.cacheRect = L.rectangle(bounds, {
